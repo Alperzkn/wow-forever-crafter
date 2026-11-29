@@ -176,3 +176,13 @@ export interface CharacterProfessionsResponse {
   surname: string;
   professions: CharacterProfession[];
 }
+
+/** State of the in-game addon export (Data.lua written into WoW's AddOns folder). */
+export interface AddonStatus {
+  /** False when no AddOns folder is configured or found */
+  enabled: boolean;
+  dir: string | null;
+  lastWrittenAt: string | null;
+  houseId: number | null;
+  error: string | null;
+}
