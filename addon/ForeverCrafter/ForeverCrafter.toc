@@ -1,2 +1,8 @@
 ## Interface: 16001
 ## Title: Forever Crafter
+## Notes: Auction prices from the Forever Crafter app as a CraftProfit price source
+## Version: 0.1.0
+## OptionalDeps: CraftProfit
+## SavedVariables: ForeverCrafterDB
+Data.lua
+Core.lua
