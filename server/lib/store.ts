@@ -91,6 +91,17 @@ export async function setTracked(ids: number[]) {
   await persist();
 }
 
+/** Houses as last listed from the API (no network). */
+export function knownHouses(): HouseInfo[] {
+  return state.houses;
+}
+
+let afterRefresh: (() => Promise<void>) | null = null;
+/** Called once at the end of every refreshTracked run (after persist); errors are logged, never thrown. */
+export function setAfterRefresh(cb: (() => Promise<void>) | null) {
+  afterRefresh = cb;
+}
+
 export function getTracked() {
   return state.tracked;
 }
@@ -145,6 +156,13 @@ export async function refreshTracked(only?: number): Promise<void> {
       }
     }
     await persist();
+    if (afterRefresh) {
+      try {
+        await afterRefresh();
+      } catch (err) {
+        console.error("[addon] after-refresh hook failed:", (err as Error).message);
+      }
+    }
   } finally {
     refreshing = false;
   }

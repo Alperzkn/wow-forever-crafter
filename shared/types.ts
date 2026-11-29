@@ -161,6 +161,7 @@ export interface StatusResponse {
   importing: boolean;
   importLog: string[];
   tracked: TrackedHouseStatus[];
+  addon: AddonStatus;
 }
 
 export interface CharacterProfession {

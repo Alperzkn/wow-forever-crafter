@@ -30,6 +30,9 @@ export const config = {
   clientId: process.env.BLIZZARD_CLIENT_ID?.trim() ?? "",
   clientSecret: process.env.BLIZZARD_CLIENT_SECRET?.trim() ?? "",
   wagoBuild: process.env.WAGO_BUILD?.trim() || null,
+  /** WoW AddOns folder for the in-game addon export; null = detect the Mac default or stay off */
+  wowAddonsDir: process.env.WOW_ADDONS_DIR?.trim() || null,
+  addonSourceDir: path.join(root, "addon", "ForeverCrafter"),
   production: process.env.NODE_ENV === "production",
 };
 

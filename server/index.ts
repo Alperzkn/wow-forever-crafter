@@ -11,6 +11,7 @@ import { readJson } from "./lib/files.ts";
 import { itemHistory, loadHistory } from "./lib/history.ts";
 import { importRecipes } from "./lib/recipes-import.ts";
 import { clearItemDetailsCache, getItemDetails } from "./lib/item-details.ts";
+import { addonStatus, configureAddon, exportAddon } from "./lib/addon.ts";
 import {
   getHistory,
   getPrices,
@@ -19,6 +20,7 @@ import {
   listHouses,
   refreshTracked,
   schedulerStatus,
+  setAfterRefresh,
   setTracked,
   startScheduler,
   trackedStatus,
@@ -39,6 +41,12 @@ async function loadRecipesMeta() {
 }
 await loadRecipesMeta();
 
+configureAddon({ build: () => recipesMeta?.build ?? null });
+setAfterRefresh(async () => {
+  await exportAddon();
+});
+void exportAddon();
+
 app.onError((err, c) => {
   const status = err instanceof BlizzardError ? (err.status === 404 ? 404 : 502) : 500;
   console.error(`[api] ${c.req.method} ${c.req.path}:`, err.message);
@@ -58,6 +66,7 @@ app.get("/api/status", (c) => {
     importing,
     importLog: importLog.slice(-30),
     tracked: trackedStatus(),
+    addon: addonStatus(),
   };
   return c.json(body);
 });
@@ -73,6 +82,8 @@ app.put("/api/tracked", async (c) => {
   await setTracked(body.houseIds.map(Number));
   return c.json({ tracked: getTracked() });
 });
+
+app.post("/api/addon/write", async (c) => c.json(await exportAddon()));
 
 app.post("/api/refresh", async (c) => {
   if (!isConfigured()) return c.json({ error: "Blizzard API credentials are not configured (.env)" }, 400);
