@@ -46,6 +46,8 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
     "concurrently": "^10.0.7",
+    "fengari": "^0.1.5",
+    "fengari-interop": "^0.1.4",
     "tailwindcss": "^4.3.5",
     "tsx": "^4.23.15",
     "tw-animate-css": "^1.4.0",
