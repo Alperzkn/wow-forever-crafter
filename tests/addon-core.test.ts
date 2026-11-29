@@ -145,3 +145,60 @@ describe("Core.lua: house and age checks", () => {
     expect(L.get("ForeverCrafter.state")).toBe("connected");
   });
 });
+
+describe("Core.lua: /fc commands", () => {
+  it("/fc prints the status line and the basis", () => {
+    const L = boot();
+    L.run(`SlashCmdList.FOREVERCRAFTER(""); __n = #__chat`);
+    const n = L.get("__n") as number;
+    expect(L.get(`__chat.${n - 1}`)).toBe(CONNECTED);
+    expect(L.get(`__chat.${n}`)).toBe("Basis: p10 · Data written 58 min ago · CraftProfit 0.5.15 (tested with 0.5.15)");
+  });
+  it("/fc basis min switches and /fc basis bogus complains", () => {
+    const L = boot();
+    L.run(`SlashCmdList.FOREVERCRAFTER("basis min"); SlashCmdList.FOREVERCRAFTER("basis bogus"); __n = #__chat`);
+    const n = L.get("__n") as number;
+    expect(L.get("ForeverCrafter.db.basis")).toBe("min");
+    expect(L.get(`__chat.${n - 1}`)).toBe("Forever Crafter: price basis is now min.");
+    expect(L.get(`__chat.${n}`)).toBe("Forever Crafter: basis must be min, p10 or market.");
+  });
+  it("/fc help lists the commands", () => {
+    const L = boot();
+    L.run(`SlashCmdList.FOREVERCRAFTER("help"); __n = #__chat`);
+    const n = L.get("__n") as number;
+    expect(String(L.get(`__chat.${n}`))).toContain("/fc basis");
+  });
+});
+
+describe("Core.lua: profession window badge", () => {
+  const openProfessions = (L: LuaVm) =>
+    L.run(`CreateFrame("Frame", "ProfessionsFrame"); ForeverCrafter:HandleEvent("ADDON_LOADED", "Blizzard_Professions"); ProfessionsFrame:RunHooks("OnShow")`);
+  it("creates the badge when Blizzard_Professions loads and colours it green when connected", () => {
+    const L = boot();
+    openProfessions(L);
+    expect(L.get("__frames.ForeverCrafterBadge.parent.name")).toBe("ProfessionsFrame");
+    expect(L.get("__frames.ForeverCrafterBadge.text.text")).toBe("Forever Crafter · 60 min");
+    expect(L.get("__frames.ForeverCrafterBadge.text.color")).toEqual([0.3, 0.9, 0.3]);
+    expect(L.get("__frames.ForeverCrafterBadge.shown")).toBe(true);
+  });
+  it("colours the badge orange when stale and red without data", () => {
+    const stale = boot({ now: 1764450000 + 4 * 3600 });
+    openProfessions(stale);
+    expect(stale.get("__frames.ForeverCrafterBadge.text.color")).toEqual([1, 0.6, 0.1]);
+    const none = boot({ data: "" });
+    openProfessions(none);
+    expect(none.get("__frames.ForeverCrafterBadge.text.text")).toBe("Forever Crafter");
+    expect(none.get("__frames.ForeverCrafterBadge.text.color")).toEqual([0.9, 0.3, 0.3]);
+  });
+  it("hides the badge when CraftProfit is absent", () => {
+    const L = boot({ craftprofit: false });
+    openProfessions(L);
+    expect(L.get("__frames.ForeverCrafterBadge.shown")).toBe(false);
+  });
+  it("re-evaluates the age each time the window opens", () => {
+    const L = boot();
+    openProfessions(L);
+    L.run(`__now = __now + 1800; ProfessionsFrame:RunHooks("OnShow")`);
+    expect(L.get("__frames.ForeverCrafterBadge.text.text")).toBe("Forever Crafter · 90 min");
+  });
+});

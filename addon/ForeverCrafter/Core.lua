@@ -239,6 +239,98 @@ function FC:StatusLine()
 	return self.detail
 end
 
+
+---------------------------------------------------------------------------
+-- Slash commands: /fc, /fc status, /fc basis <min|p10|market>, /fc help
+---------------------------------------------------------------------------
+
+function FC:PrintStatus()
+	self:Evaluate()
+	print(self.detail)
+	local written = self.data and tonumber(self.data.writtenAt)
+	local ago = written and minutes(math.max(0, time() - written)) or nil
+	print(string.format("Basis: %s · Data written %s · CraftProfit %s (tested with %s)",
+		self.db and self.db.basis or "p10", ago and (ago .. " min ago") or "never", self:ReadCraftProfitVersion(), self.TESTED_CRAFTPROFIT))
+end
+
+function FC:Command(msg)
+	local cmd, arg = string.match(tostring(msg or ""), "^%s*(%S*)%s*(%S*)")
+	cmd = string.lower(cmd or "")
+	if cmd == "" or cmd == "status" then
+		self:PrintStatus()
+	elseif cmd == "basis" then
+		if self:SetBasis(string.lower(arg or "")) then
+			print("Forever Crafter: price basis is now " .. self.db.basis .. ".")
+			self:UpdateBadge()
+		else
+			print("Forever Crafter: basis must be min, p10 or market.")
+		end
+	else
+		print("Forever Crafter commands: /fc status (connection and data age) · /fc basis min|p10|market (price used for costs and sales) · /fc help")
+	end
+end
+
+SLASH_FOREVERCRAFTER1 = "/fc"
+SlashCmdList.FOREVERCRAFTER = function(msg) FC:Command(msg) end
+
+---------------------------------------------------------------------------
+-- Badge in the profession window: "Forever Crafter · 23 min", coloured by state
+---------------------------------------------------------------------------
+
+local BADGE_COLOR = {
+	connected = { 0.3, 0.9, 0.3 },
+	stale = { 1, 0.6, 0.1 },
+	["wrong-house"] = { 1, 0.6, 0.1 },
+	["not-selected"] = { 1, 0.6, 0.1 },
+	["no-data"] = { 0.9, 0.3, 0.3 },
+	["api-changed"] = { 0.9, 0.3, 0.3 },
+}
+
+function FC:EnsureBadge()
+	if self.badge then return self.badge end
+	local parent = rawget(_G, "ProfessionsFrame")
+	if not parent then return nil end
+	local f = CreateFrame("Frame", "ForeverCrafterBadge", parent)
+	f:SetSize(160, 16)
+	f:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -60, -4)
+	f:SetFrameStrata("HIGH")
+	f:EnableMouse(true)
+	local text = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	text:SetPoint("RIGHT", f, "RIGHT", 0, 0)
+	text:SetFontObject("GameFontNormalSmall")
+	f.label = text
+	f:SetScript("OnEnter", function(frame)
+		GameTooltip:SetOwner(frame, "ANCHOR_BOTTOMLEFT")
+		GameTooltip:ClearLines()
+		GameTooltip:AddLine(FC.detail, 1, 1, 1, true)
+		GameTooltip:Show()
+	end)
+	f:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	f:SetScript("OnMouseUp", function() FC:PrintStatus() end)
+	self.badge = f
+	return f
+end
+
+function FC:UpdateBadge()
+	local f = self:EnsureBadge()
+	if not f then return end
+	self:Evaluate()
+	if self.state == "no-craftprofit" then f:Hide(); return end
+	local age = self:Age()
+	f.label:SetText(age and ("Forever Crafter · " .. minutes(age) .. " min") or "Forever Crafter")
+	local c = BADGE_COLOR[self.state] or BADGE_COLOR["no-data"]
+	f.label:SetTextColor(c[1], c[2], c[3])
+	f:Show()
+end
+
+function FC:HookProfessions()
+	local pf = rawget(_G, "ProfessionsFrame")
+	if not pf or self.professionsHooked then return end
+	self.professionsHooked = true
+	pf:HookScript("OnShow", function() FC:UpdateBadge() end)
+	if pf:IsShown() then self:UpdateBadge() end
+end
+
 ---------------------------------------------------------------------------
 -- Events
 ---------------------------------------------------------------------------
@@ -251,6 +343,8 @@ function FC:HandleEvent(event, arg1)
 		self:LoadData()
 		self:SelectHouse()
 		self.registration = self:RegisterWithCraftProfit()
+	elseif event == "ADDON_LOADED" and arg1 == "Blizzard_Professions" then
+		self:HookProfessions()
 	elseif event == "PLAYER_LOGIN" then
 		self:ReadCraftProfitVersion()
 		self:Evaluate()
@@ -258,6 +352,7 @@ function FC:HandleEvent(event, arg1)
 			self.announced = true
 			print(self.detail)
 		end
+		self:HookProfessions()
 	end
 end
 
