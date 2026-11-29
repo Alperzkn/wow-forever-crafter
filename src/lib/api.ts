@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
+  AddonStatus,
   CharacterProfessionsResponse,
   HistoryResponse,
   HouseInfo,
@@ -51,6 +52,8 @@ export const api = {
   items: () => request<ItemsFile>("/api/items"),
   item: (id: number) => request<ItemDetails>(`/api/item/${id}`),
   importRecipes: () => request<unknown>("/api/recipes/import", { method: "POST" }),
+  /** Rewrites the in-game addon's Data.lua from the current snapshot (no new fetch). */
+  addonWrite: () => request<AddonStatus>("/api/addon/write", { method: "POST" }),
   vendorReagents: () => request<{ itemIds: number[] }>("/api/vendor-reagents"),
   character: (name: string, surname: string) =>
     request<CharacterProfessionsResponse>(`/api/character/professions?name=${encodeURIComponent(name)}&surname=${encodeURIComponent(surname)}`),

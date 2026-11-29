@@ -245,6 +245,51 @@ function RecipesCard() {
   );
 }
 
+function AddonCard() {
+  const status = useStatus();
+  const qc = useQueryClient();
+  const write = useMutation({
+    mutationFn: api.addonWrite,
+    onSettled: () => qc.invalidateQueries({ queryKey: ["status"] }),
+  });
+  const a = status.data?.addon;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>In-game addon</CardTitle>
+        <CardDescription>
+          Writes the preferred house&apos;s prices into WoW&apos;s AddOns folder for the Forever Crafter addon, a CraftProfit price source. The game reads
+          it at login or after <code>/reload</code>; the first install needs a client restart.
+        </CardDescription>
+        <CardAction>
+          <Button variant="outline" size="sm" disabled={!a?.enabled || write.isPending} onClick={() => write.mutate()}>
+            {write.isPending ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+            Write now
+          </Button>
+        </CardAction>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        {!a && <p className="text-muted-foreground text-sm">Loading…</p>}
+        {a && !a.enabled && <Ok ok={false}>Off: set WOW_ADDONS_DIR in .env (on a Mac the default folder was not found).</Ok>}
+        {a?.enabled && !a.error && (
+          <Ok ok={!!a.lastWrittenAt}>
+            {a.lastWrittenAt
+              ? `Writing house ${a.houseId} to ${a.dir}/ForeverCrafter · last written ${timeAgo(a.lastWrittenAt)}`
+              : `Will write to ${a.dir}/ForeverCrafter after the first snapshot`}
+          </Ok>
+        )}
+        {a?.enabled && a.error && (
+          <p className="text-sm text-red-500">
+            {a.error}
+            {a.dir && <span className="text-muted-foreground"> · {a.dir}/ForeverCrafter</span>}
+          </p>
+        )}
+        {write.isError && <p className="text-sm text-red-500">{write.error.message}</p>}
+      </CardContent>
+    </Card>
+  );
+}
+
 function PricingCard() {
   const { ahCutPct, setAhCut } = useSettings();
   return (
@@ -401,6 +446,7 @@ export function SettingsPage() {
           <StatusCard />
           <RecipesCard />
           <HousesCard />
+          <AddonCard />
           <PricingCard />
           <VendorCard />
         </>

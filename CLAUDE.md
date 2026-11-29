@@ -25,11 +25,11 @@ npm run build      # tsc -b && vite build
 npm start          # production: Hono serves dist/ on :8787
 npm run recipes    # import recipes/items from wago.tools (cached in data/cache/<build>/)
 npm run fetch      # list AH houses; `npm run fetch -- 110` snapshots house 110
-npm test           # vitest (23 tests)
+npm test           # vitest (incl. Lua addon tests under fengari)
 npm run typecheck
 ```
 
-`.env` holds `BLIZZARD_CLIENT_ID`, `BLIZZARD_CLIENT_SECRET`, `REGION`, `RULESET_ID`, `REFRESH_MINUTES`, `HISTORY_DAYS`, `PORT`, optional `WAGO_BUILD`.
+`.env` holds `BLIZZARD_CLIENT_ID`, `BLIZZARD_CLIENT_SECRET`, `REGION`, `RULESET_ID`, `REFRESH_MINUTES`, `HISTORY_DAYS`, `PORT`, optional `WAGO_BUILD` and `WOW_ADDONS_DIR`.
 **Never read, print or commit `.env`.**
 
 ## Layout
@@ -46,6 +46,11 @@ server/lib/history.ts        hourly points (72h) + daily rollups (HISTORY_DAYS);
 server/lib/recipes-import.ts wago.tools DB2 CSV -> data/recipes.json + data/items.json + data/item-details.json
 server/lib/item-details.ts   serves one item's tooltip record from item-details.json (cached in memory)
 server/lib/character.ts      profile API professions -> known recipes
+addon/ForeverCrafter/        WoW addon (ForeverCrafter.toc, Core.lua); Data.lua is generated. Copied into WOW_ADDONS_DIR by the server
+server/lib/addon-export.ts   PricesResponse -> Data.lua (pure, tested under fengari)
+server/lib/addon-sync.ts     resolve AddOns dir (WOW_ADDONS_DIR or Mac default), copy addon files, atomic Data.lua write
+server/lib/addon.ts          exportAddon() after every refresh; addon status; POST /api/addon/write
+tests/lua/                   fengari Lua VM helper (run.ts) + WoW API / CraftProfit stub (wow-stub.lua) for addon tests
 shared/                      types.ts, profit.ts (profit math, shared by UI and tests), money.ts (g/s/c),
                              houses.ts (house id -> ruleset), spelltext.ts ($s1/$d spell description renderer)
                              icons.ts (icon name -> render.worldofwarcraft.com URL)
@@ -115,6 +120,14 @@ are ignored (refunded on sale). Default AH cut is 5% (Classic); check Forever's 
 Every `ItemName` shows a 20 px icon and the tooltip header a 36 px one, from Blizzard's render CDN via `shared/icons.ts`.
 The import was re-run on Nov 29 against **build 1.60.1.71139** (2,524 recipes, 19,403 items); the earlier 71037 cache is stale.
 
+### In-game addon (Nov 30)
+`addon/ForeverCrafter/Core.lua` registers the app's prices with the **CraftProfit** addon (installed on Alper's Mac,
+v0.5.15) as price source `fc`, first in its `AUTO_ORDER`. States: connected / not-selected / api-changed /
+no-craftprofit / no-data / wrong-house / stale, each with one chat line; `/fc`, `/fc basis`, badge on
+`ProfessionsFrame`. Data schema v1 is house-keyed; only the preferred house is exported. Lua is tested with fengari
+(`tests/addon-core.test.ts`, 22 tests). Spec: `docs/superpowers/specs/2026-11-29-ingame-addon-design.md`.
+**First install needs a WoW client restart** (new addon folders are discovered only at launch). Not yet verified in game.
+
 ### Item tooltips (Nov 23)
 Hovering an item name shows a tooltip built from client data (`data/item-details.json`, served per item by
 `GET /api/item/:id`) plus the current house's AH stats and recipe cross-references. Wowhead is blocked in Turkey, so
@@ -138,11 +151,10 @@ SpellDuration; ~12 MB, cached in `data/cache/<build>/`). Spell templates with to
 6. Verify the character lookup end to end. Check whether `known_recipes[].id` equals the spell ID or is a separate
    recipe ID (matching falls back to the recipe name).
 7. Verify `data/vendor-reagents.json` against Forever vendors (all 37 IDs exist in the build's items). Check the AH cut.
-8. `git init` + first commit (wasn't done: the original sandbox couldn't delete git lock files).
+8. ~~`git init` + first commit.~~ Done Nov 30 (repo initialised with the existing .gitignore).
 9. Nice to have: code-split the bundle (~890 kB), show a "price age" warning, export the shopping list.
-10. Possible in-game addon: Lua has no network access, so it would be a data-push model (server writes a Lua data file
-    into the AddOns folder, read on login or /reload, like TSM AppHelper). forever-prices' SimpleAH already does this for EU.
-    Not started; Alper wants to review the icons first (Nov 29).
+10. ~~In-game addon.~~ Built Nov 30 as a CraftProfit price source (see "In-game addon"). Open: verify in game
+    (restart client, `/fc`, open Alchemy, compare one reagent price with the Prices page at basis p10).
 
 ## Conventions
 

@@ -86,6 +86,31 @@ The client files may contain old recipes that can't be learned on live servers. 
 
 The client data doesn't say which NPCs sell what, so the app keeps a list of vendor reagents (`data/vendor-reagents.json`). The starter list is thread, vials, flux, dyes and spices from Classic, so **check it against Forever's vendors**. You can add, remove or re-price items under Settings; your changes are saved in the browser.
 
+
+## In-game addon (CraftProfit price source)
+
+If you use the **CraftProfit** addon in WoW Forever, Forever Crafter can feed it hourly Blizzard API prices so you
+never have to scan the Auction House. The server writes `ForeverCrafter/Data.lua` (the preferred house's prices) and
+the addon's own files into your AddOns folder after every snapshot. The addon registers itself with CraftProfit as
+price source `fc` and puts itself first in CraftProfit's automatic order, so the profession window shows profits from
+API prices as soon as you open it.
+
+1. Set `WOW_ADDONS_DIR` in `.env` if the server does not find the Mac default folder
+   (`/Applications/World of Warcraft/_forever_/Interface/AddOns`). Settings → "In-game addon" shows where it writes.
+2. **First time only: restart the WoW client.** The game only discovers new addon folders at launch. Enable
+   "Forever Crafter" in the AddOns list at character select. From then on `/reload` picks up new prices.
+3. At login you get one chat line, for example
+   `Forever Crafter: 6,412 prices for Alliance · Normal (house 111), 23 min old. CraftProfit source: Forever Crafter.`
+4. Open a profession. A badge in the window's title bar reads `Forever Crafter · 23 min`: green when connected,
+   orange when the data is stale (older than 3× your refresh interval), for the wrong faction/ruleset, or when
+   CraftProfit is set to another source; red when there is no data or CraftProfit changed its API. Hover it for details.
+
+Commands: `/fc` (status), `/fc basis min|p10|market` (price used for costs and sales; default p10, like the web app),
+`/fc help`. To force the source in CraftProfit: `/cf source fc`.
+
+The game reads addon files only at login and `/reload`, so prices in game are at most one refresh interval old plus
+the time since your last reload. The server must be running for the file to update.
+
 ## Project layout
 
 ```
