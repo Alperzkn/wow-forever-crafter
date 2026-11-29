@@ -1,0 +1,12 @@
+node_modules
+dist
+.env
+data/cache
+data/snapshots
+data/history
+data/*.json
+!data/vendor-reagents.json
+*.log
+.DS_Store
+.superpowers/
+.ds-receipts/
