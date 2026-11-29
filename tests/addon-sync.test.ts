@@ -49,3 +49,18 @@ describe("writeAddonData", () => {
     await expect(writeAddonData("/nonexistent-root-for-fc/AddOns", "x")).rejects.toThrow();
   });
 });
+
+describe("missing AddOns folder (a typo in WOW_ADDONS_DIR)", () => {
+  it("writeAddonData rejects instead of creating a directory tree", async () => {
+    const missing = path.join(await tmp("root"), "Aplications", "AddOns");
+    await expect(writeAddonData(missing, "x")).rejects.toThrow(/AddOns folder not found/);
+    await expect(readdir(path.dirname(missing))).rejects.toThrow();
+  });
+  it("syncAddonFiles rejects the same way", async () => {
+    const source = await tmp("src");
+    await writeFile(path.join(source, "ForeverCrafter.toc"), "t");
+    await writeFile(path.join(source, "Core.lua"), "c");
+    const missing = path.join(await tmp("root"), "nope");
+    await expect(syncAddonFiles(source, missing)).rejects.toThrow(/AddOns folder not found/);
+  });
+});

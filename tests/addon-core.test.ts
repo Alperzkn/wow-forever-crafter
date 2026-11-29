@@ -22,14 +22,16 @@ interface BootOpts {
   craftprofit?: string | false;
   /** Lua run after MakeCraftProfit and before Core.lua (to break or reconfigure the fake) */
   before?: string;
-  faction?: string;
+  /** null = the client has not named the faction yet (UnitFactionGroup returns nil) */
+  faction?: string | null;
   rules?: Record<number, boolean>;
   now?: number;
 }
 
 export function boot(o: BootOpts = {}): LuaVm {
   const L = newLua();
-  L.run(`__now = ${o.now ?? 1764453600}; __faction = "${o.faction ?? "Alliance"}"; __rules = { ${Object.entries(o.rules ?? {}).map(([k, v]) => `[${k}] = ${v}`).join(", ")} }`);
+  const faction = o.faction === null ? "nil" : `"${o.faction ?? "Alliance"}"`;
+  L.run(`__now = ${o.now ?? 1764453600}; __faction = ${faction}; __rules = { ${Object.entries(o.rules ?? {}).map(([k, v]) => `[${k}] = ${v}`).join(", ")} }`);
   L.run(stub, "wow-stub.lua");
   if (o.craftprofit !== false) L.run(`MakeCraftProfit("${o.craftprofit ?? "0.5.15"}")`);
   if (o.before) L.run(o.before, "before");
@@ -200,5 +202,36 @@ describe("Core.lua: profession window badge", () => {
     openProfessions(L);
     L.run(`__now = __now + 1800; ProfessionsFrame:RunHooks("OnShow")`);
     expect(L.get("__frames.ForeverCrafterBadge.text.text")).toBe("Forever Crafter · 90 min");
+  });
+});
+
+describe("Core.lua: WoW Forever client quirks", () => {
+  it("does not report wrong-house while the client has not named the faction yet, and re-matches later", () => {
+    const L = boot({ faction: null });
+    expect(L.get("ForeverCrafter.state")).toBe("connected");
+    expect(L.get("ForeverCrafter.houseId")).toBe(111);
+    L.run(`__faction = "Horde"; ForeverCrafter:Evaluate()`);
+    expect(L.get("ForeverCrafter.state")).toBe("wrong-house");
+    L.run(`__faction = "Alliance"; ForeverCrafter:Evaluate()`);
+    expect(L.get("ForeverCrafter.state")).toBe("connected");
+  });
+  it("adopts a SavedVariables table that the client sets after ADDON_LOADED", () => {
+    const L = boot();
+    L.run(`__isnil = rawget(_G, "ForeverCrafterDB") == nil`);
+    expect(L.get("__isnil")).toBe(true);
+    L.run(`ForeverCrafterDB = { basis = "market" }; ForeverCrafter:HandleEvent("ADDON_LOADED", "SomeOtherAddon")`);
+    expect(L.get("ForeverCrafter.db.basis")).toBe("market");
+    L.run(`__cost = CraftProfit.Sources.byKey.fc:GetCostPrice(2589)`);
+    expect(L.get("__cost")).toBe(1320);
+  });
+  it("keeps a basis chosen this session when the saved table arrives late", () => {
+    const L = boot();
+    L.run(`ForeverCrafter:SetBasis("min"); ForeverCrafterDB = { basis = "market" }; ForeverCrafter:HandleEvent("PLAYER_LOGOUT")`);
+    expect(L.get("ForeverCrafterDB.basis")).toBe("min");
+  });
+  it("assigns the global at PLAYER_LOGOUT when the client never provided one", () => {
+    const L = boot();
+    L.run(`ForeverCrafter:SetBasis("min"); ForeverCrafter:HandleEvent("PLAYER_LOGOUT")`);
+    expect(L.get("ForeverCrafterDB.basis")).toBe("min");
   });
 });

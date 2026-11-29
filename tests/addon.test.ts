@@ -30,3 +30,21 @@ describe("buildExportInput", () => {
     expect(input?.houses[0]).toMatchObject({ id: 119, name: "Weird House", faction: null, ruleset: null });
   });
 });
+
+describe("performExport", () => {
+  it("copies the addon files even before the first snapshot, and reports that state without an error", async () => {
+    const { mkdtemp, readdir, writeFile, rm } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const path = await import("node:path");
+    const { performExport } = await import("../server/lib/addon.ts");
+    const source = await mkdtemp(path.join(tmpdir(), "fc-src-"));
+    const addons = await mkdtemp(path.join(tmpdir(), "fc-addons-"));
+    await writeFile(path.join(source, "ForeverCrafter.toc"), "toc");
+    await writeFile(path.join(source, "Core.lua"), "core");
+    const r = await performExport({ dir: addons, sourceDir: source, input: null });
+    expect(r).toEqual({ enabled: true, dir: addons, lastWrittenAt: null, houseId: null, error: null });
+    expect((await readdir(path.join(addons, "ForeverCrafter"))).sort()).toEqual(["Core.lua", "ForeverCrafter.toc"]);
+    await rm(source, { recursive: true, force: true });
+    await rm(addons, { recursive: true, force: true });
+  });
+});

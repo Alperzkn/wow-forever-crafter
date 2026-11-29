@@ -48,7 +48,9 @@ end
 
 -- Faction and ruleset of the logged-in character, in the data file's spelling.
 function FC:CharacterHouse()
+	-- nil until the client names the faction (early at login on WoW Forever); callers treat nil as "unknown"
 	local faction = Try(function() return (UnitFactionGroup("player")) end)
+	if type(faction) ~= "string" or faction == "" then faction = nil end
 	local ruleset = "Normal"
 	local R = rawget(_G, "Enum") and Enum.GameRule
 	local active = rawget(_G, "C_GameRules") and C_GameRules.IsGameRuleActive
@@ -65,6 +67,7 @@ function FC:CharacterHouse()
 end
 
 local function houseMatches(h, faction, ruleset)
+	if faction == nil then return false end
 	if h.faction ~= faction then return false end
 	if h.ruleset == nil then return true end
 	return h.ruleset == ruleset
@@ -88,7 +91,8 @@ function FC:SelectHouse()
 	if self.house and type(self.house.prices) == "table" then
 		for _ in pairs(self.house.prices) do self.count = self.count + 1 end
 	end
-	self.houseMatched = matched
+	-- An unknown faction is not a mismatch: use the preferred house without a warning until the client says more.
+	self.houseMatched = matched or faction == nil
 	return matched
 end
 
@@ -187,7 +191,9 @@ end
 
 function FC:SetBasis(basis)
 	if not self.VALID_BASIS[basis] then return false end
+	self:CheckSavedVariables()
 	self.db.basis = basis
+	self.touched.basis = true
 	local cp = CP()
 	if cp and type(cp.Fire) == "function" then Try(cp.Fire, cp, "PRICES_UPDATED", self.SOURCE_KEY) end
 	return true
@@ -207,6 +213,7 @@ end
 
 function FC:Evaluate()
 	local cp = CP()
+	self:SelectHouse() -- the faction and game rules can appear after ADDON_LOADED on this client
 	if not self.data or not self.house then
 		self.state, self.detail = "no-data", "Forever Crafter: no price data. Is the app's server running and WOW_ADDONS_DIR set? Then /reload."
 	elseif not cp then
@@ -332,20 +339,47 @@ function FC:HookProfessions()
 end
 
 ---------------------------------------------------------------------------
+-- SavedVariables (WoW Forever quirk, as documented in CraftProfit): the saved table can be assigned to the global
+-- after ADDON_LOADED, or not at all. Creating the global ourselves at load would make the client write the stale
+-- table back. So: work on a provisional table, adopt the client's table when it shows up (settings changed this
+-- session win), and assign the global at PLAYER_LOGOUT if the client never provided one.
+---------------------------------------------------------------------------
+
+function FC:InitDB()
+	self.provisional = { basis = "p10" }
+	self.touched = {}
+	self.db = self.provisional
+	self:CheckSavedVariables()
+end
+
+function FC:CheckSavedVariables(logout)
+	local saved = rawget(_G, "ForeverCrafterDB")
+	if type(saved) == "table" and saved ~= self.db then
+		for k in pairs(self.touched) do saved[k] = self.db[k] end
+		if not self.VALID_BASIS[saved.basis] then saved.basis = "p10" end
+		self.db = saved
+	elseif logout and saved == nil then
+		ForeverCrafterDB = self.db
+	end
+end
+
+---------------------------------------------------------------------------
 -- Events
 ---------------------------------------------------------------------------
 
 function FC:HandleEvent(event, arg1)
 	if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
-		ForeverCrafterDB = type(ForeverCrafterDB) == "table" and ForeverCrafterDB or {}
-		self.db = ForeverCrafterDB
-		if not self.VALID_BASIS[self.db.basis] then self.db.basis = "p10" end
+		self:InitDB()
 		self:LoadData()
 		self:SelectHouse()
 		self.registration = self:RegisterWithCraftProfit()
-	elseif event == "ADDON_LOADED" and arg1 == "Blizzard_Professions" then
-		self:HookProfessions()
+	elseif event == "ADDON_LOADED" then
+		self:CheckSavedVariables()
+		if arg1 == "Blizzard_Professions" then self:HookProfessions() end
+	elseif event == "PLAYER_LOGOUT" then
+		self:CheckSavedVariables(true)
 	elseif event == "PLAYER_LOGIN" then
+		self:CheckSavedVariables()
 		self:ReadCraftProfitVersion()
 		self:Evaluate()
 		if not self.announced then
@@ -359,6 +393,7 @@ end
 local frame = CreateFrame("Frame", "ForeverCrafterEvents")
 frame:RegisterEvent("ADDON_LOADED")
 frame:RegisterEvent("PLAYER_LOGIN")
+frame:RegisterEvent("PLAYER_LOGOUT")
 frame:SetScript("OnEvent", function(_, event, arg1)
 	local ok, err = pcall(FC.HandleEvent, FC, event, arg1)
 	if not ok then print("Forever Crafter: error: " .. tostring(err)) end

@@ -108,6 +108,10 @@ API prices as soon as you open it.
 Commands: `/fc` (status), `/fc basis min|p10|market` (price used for costs and sales; default p10, like the web app),
 `/fc help`. To force the source in CraftProfit: `/cf source fc`.
 
+First-run checklist: after `/reload`, `/fc` should name house 111 and "CraftProfit source: Forever Crafter"; open Alchemy
+and compare one reagent's price with the Prices page at basis p10; then `/fc basis min`, `/reload`, `/fc` should still
+say "Basis: min" (WoW Forever has been seen to load saved settings late; the addon works around it, but check once).
+
 The game reads addon files only at login and `/reload`, so prices in game are at most one refresh interval old plus
 the time since your last reload. The server must be running for the file to update.
 

@@ -60,36 +60,39 @@ export function addonStatus(): AddonStatus {
   return { ...status };
 }
 
+/** One export run against explicit inputs (testable). Static addon files are synced even before the first snapshot. */
+export async function performExport(opts: { dir: string; sourceDir: string; input: AddonExportInput | null }): Promise<AddonStatus> {
+  const next: AddonStatus = { ...status, enabled: true, dir: opts.dir, error: null };
+  try {
+    const copied = await syncAddonFiles(opts.sourceDir, opts.dir);
+    if (copied.length) console.log(`[addon] updated ${copied.join(", ")} in ${opts.dir}`);
+    if (opts.input) {
+      await writeAddonData(opts.dir, renderDataLua(opts.input));
+      next.lastWrittenAt = new Date().toISOString();
+      next.houseId = opts.input.preferred;
+      console.log(`[addon] wrote house ${opts.input.preferred} (${Object.keys(opts.input.houses[0].prices).length} items) to ${opts.dir}`);
+    }
+  } catch (err) {
+    next.error = (err as Error).message;
+    console.error(`[addon] export failed:`, next.error);
+  }
+  return next;
+}
+
 export async function exportAddon(): Promise<AddonStatus> {
   const dir = resolveAddonsDir(config.wowAddonsDir);
-  status.dir = dir;
-  status.enabled = dir != null;
   if (!dir) {
-    status.error = "WOW_ADDONS_DIR is not set and the default folder was not found";
+    Object.assign(status, { enabled: false, dir: null, error: "WOW_ADDONS_DIR is not set and the default folder was not found" });
     return addonStatus();
   }
-  try {
-    const input = buildExportInput({
-      tracked: getTracked(),
-      houses: knownHouses(),
-      prices: getPrices,
-      refreshMinutes: config.refreshMinutes,
-      region: config.region,
-      build: buildGetter(),
-    });
-    if (!input) {
-      status.error = "No snapshot for the preferred house yet";
-      return addonStatus();
-    }
-    const copied = await syncAddonFiles(config.addonSourceDir, dir);
-    await writeAddonData(dir, renderDataLua(input));
-    status.lastWrittenAt = new Date().toISOString();
-    status.houseId = input.preferred;
-    status.error = null;
-    console.log(`[addon] wrote house ${input.preferred} (${Object.keys(input.houses[0].prices).length} items) to ${dir}${copied.length ? `; updated ${copied.join(", ")}` : ""}`);
-  } catch (err) {
-    status.error = (err as Error).message;
-    console.error(`[addon] export failed:`, status.error);
-  }
+  const input = buildExportInput({
+    tracked: getTracked(),
+    houses: knownHouses(),
+    prices: getPrices,
+    refreshMinutes: config.refreshMinutes,
+    region: config.region,
+    build: buildGetter(),
+  });
+  Object.assign(status, await performExport({ dir, sourceDir: config.addonSourceDir, input }));
   return addonStatus();
 }
