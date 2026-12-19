@@ -26,7 +26,12 @@ export const config = {
   region,
   rulesetId: num("RULESET_ID", 2),
   refreshMinutes: num("REFRESH_MINUTES", 60),
-  historyDays: num("HISTORY_DAYS", 30),
+  /** Days of hourly points to keep */
+  hourlyDays: num("HOURLY_DAYS", 30),
+  /** Days of daily points to keep */
+  dailyDays: num("DAILY_DAYS", 400),
+  /** True when the retired HISTORY_DAYS variable is still set (we log a hint) */
+  legacyHistoryDays: (process.env.HISTORY_DAYS ?? "").trim() !== "",
   clientId: process.env.BLIZZARD_CLIENT_ID?.trim() ?? "",
   clientSecret: process.env.BLIZZARD_CLIENT_SECRET?.trim() ?? "",
   wagoBuild: process.env.WAGO_BUILD?.trim() || null,
@@ -43,6 +48,7 @@ export const paths = {
   state: path.join(config.dataDir, "state.json"),
   snapshots: path.join(config.dataDir, "snapshots"),
   history: path.join(config.dataDir, "history"),
+  db: path.join(config.dataDir, "prices.sqlite"),
   cache: path.join(config.dataDir, "cache"),
   vendorReagents: path.join(config.dataDir, "vendor-reagents.json"),
 };
