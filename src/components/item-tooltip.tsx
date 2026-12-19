@@ -63,7 +63,7 @@ function ItemTooltipBody({ id, item }: { id: number; item?: ItemInfo }) {
         <div className="flex items-start gap-2">
           <ItemIcon icon={item?.icon} size={36} className="mt-0.5" />
           <div className="min-w-0">
-            <div className={cn("text-sm font-semibold", quality != null ? (QUALITY[quality] ?? "text-q1") : "text-foreground")}>{name}</div>
+            <div className={cn("text-sm font-semibold", quality != null && quality >= 0 ? (QUALITY[quality] ?? "text-q1") : "text-muted-foreground")}>{name}</div>
             <div className="text-muted-foreground">
               {itemLevel > 0 && <span>Item level {itemLevel}</span>}
               {d && d.requiredLevel > 0 && <span> · Requires level {d.requiredLevel}</span>}

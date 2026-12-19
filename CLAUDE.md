@@ -91,6 +91,12 @@ are ignored (refunded on sale). Default AH cut is 5% (Classic); check Forever's 
 - `https://wago.tools/api/builds` lists builds; CSVs come from `https://wago.tools/db2/{Table}/csv?build={build}`.
 - Tables used: SkillLine (CategoryID 11 primary / 9 secondary), SkillLineAbility, SpellReagents (`Reagent_0..7`,
   `ReagentCount_0..7`), SpellEffect (Effect 24 = create item, 53/54 = enchant), SpellName, ItemSparse.
+- **Item names are incomplete in the Forever client**: its ItemSparse has ~19.5k rows while ~32k item ids exist (Item table) and
+  house 111 trades ~7.6k items, 3.1k of which had no Forever name (e.g. 944 Elemental Mage Staff). Blizzard's item API and
+  forever-ah.com have no names for them either. Fix (Dec 20): the importer also downloads ItemSparse from the newest
+  **Classic Era** build (`wow_classic_era` on wago, ~8.5 MB, cached) and uses it only for ids Forever lacks (10.1k names).
+  Ids known only to the Item table get a placeholder name `Item #263015 (Armor · Cloth)` with quality -1 (shown muted).
+  Result on house 111: 7,342 named, 240 placeholders (Forever-only ids ≥ 216483), 0 unknown; reagents: 1 placeholder, 0 unknown.
 - Icons: `ManifestInterfaceData` (134k rows, ~12 MB) maps `Item.IconFileDataID` -> `FileName` ("INV_Potion_95.blp"). items.json
   rows carry the lowercased name without extension as an 8th element; the UI loads
   `https://render.worldofwarcraft.com/eu/icons/{36|56}/<name>.jpg` (reachable from Turkey, Forever-only icons included).
@@ -120,6 +126,10 @@ are ignored (refunded on sale). Default AH cut is 5% (Classic); check Forever's 
 Every `ItemName` shows a 20 px icon and the tooltip header a 36 px one, from Blizzard's render CDN via `shared/icons.ts`.
 The import was re-run on Nov 29 against **build 1.60.1.71139** (2,524 recipes, 19,403 items); the earlier 71037 cache is stale.
 
+### Item names (Dec 20)
+Import re-run against **build 1.60.2.71567** (2,550 recipes, 17 professions, 32,103 items incl. placeholders). The Prices page
+now shows all traded items by default (`pricesReagentsOnly` false; persisted settings migrated to v2).
+
 ### In-game addon (Nov 30)
 `addon/ForeverCrafter/Core.lua` registers the app's prices with the **CraftProfit** addon (installed on Alper's Mac,
 v0.5.15) as price source `fc`, first in its `AUTO_ORDER`. States: connected / not-selected / api-changed /
@@ -146,8 +156,7 @@ SpellDuration; ~12 MB, cached in `data/cache/<build>/`). Spell templates with to
 4. **Filter junk professions** in the importer: `Test Profession [DNT]` (id 2933), `Comprehension` (3012) and
    possibly `Survival` (142). Herbalism, Skinning and Fishing have 3 Forever-specific crafts each (Greenhouse, Camp Chair,
    Fishing Hut…); probably keep them.
-5. **177 reagent references have no item name** in ItemSparse. Investigate (other item tables? removed items?) and
-   decide whether to hide those recipes.
+5. ~~177 reagent references have no item name.~~ Resolved Dec 20 by the Classic Era fallback (1 placeholder reagent left).
 6. Verify the character lookup end to end. Check whether `known_recipes[].id` equals the spell ID or is a separate
    recipe ID (matching falls back to the recipe name).
 7. Verify `data/vendor-reagents.json` against Forever vendors (all 37 IDs exist in the build's items). Check the AH cut.

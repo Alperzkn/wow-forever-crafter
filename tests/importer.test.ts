@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildItemDetails, buildRecipeData, pickForeverBuild } from "../server/lib/recipes-import.ts";
+import { buildItemDetails, buildRecipeData, pickClassicEraBuild, pickForeverBuild } from "../server/lib/recipes-import.ts";
 import { fixtureTables } from "./fixtures.ts";
 
 describe("buildRecipeData", () => {
@@ -29,9 +29,24 @@ describe("buildRecipeData", () => {
     expect(recipes.recipes.some((r) => r.spellId === 133 || r.spellId === 2366)).toBe(false);
   });
 
-  it("exports named items only, with an empty icon when the Item row is missing", () => {
-    expect(items.items).toHaveLength(13);
+  it("exports named items, fallback-named items and class-only placeholders", () => {
+    expect(items.items).toHaveLength(15);
     expect(items.items.find((i) => i[0] === 3371)).toEqual([3371, "Empty Vial", 1, 1, 20, 1, 1, ""]);
+  });
+
+  it("names items missing from the Forever table from the Classic Era fallback without overriding Forever names", () => {
+    expect(items.items.find((i) => i[0] === 944)).toEqual([944, "Elemental Mage Staff", 3, 42, 0, 22000, 1, "inv_staff_13"]);
+    expect(items.items.find((i) => i[0] === 2589)?.[1]).toBe("Linen Cloth");
+  });
+
+  it("adds a labelled placeholder for items that only the Item table knows, with quality -1", () => {
+    expect(items.items.find((i) => i[0] === 263015)).toEqual([263015, "Item #263015 (Weapon · Staff)", -1, 0, 0, 0, 1, ""]);
+  });
+
+  it("falls back to a class placeholder when there is no fallback table", () => {
+    const t = fixtureTables();
+    delete t.ItemSparseFallback;
+    expect(buildRecipeData(t, "x").items.items.find((i) => i[0] === 944)?.[1]).toBe("Item #944 (Weapon · Staff)");
   });
 
   it("resolves the icon name through Item.IconFileDataID and ManifestInterfaceData, lowercased without .blp", () => {
@@ -110,10 +125,22 @@ describe("buildItemDetails", () => {
     expect(items["2589"]).toMatchObject({ name: "Linen Cloth", className: null, effects: [] });
   });
 
+  it("gives fallback-named and placeholder items a tooltip record", () => {
+    expect(items["944"]).toMatchObject({ name: "Elemental Mage Staff", quality: 3, className: "Weapon", subclassName: "Staff", inventoryType: "Two-Hand" });
+    expect(items["263015"]).toMatchObject({ name: "Item #263015 (Weapon · Staff)", quality: -1, subclassName: "Staff" });
+  });
+
   it("names inventory slots", () => {
     const t = fixtureTables();
     t.Item.push({ ID: "4306", ClassID: "4", SubclassID: "1", InventoryType: "8" });
     expect(buildItemDetails(t, "x").items["4306"].inventoryType).toBe("Feet");
+  });
+});
+
+describe("pickClassicEraBuild", () => {
+  it("picks the newest Classic Era build", () => {
+    expect(pickClassicEraBuild({ wow_classic_era: [{ version: "1.15.9.70576" }, { version: "1.15.9.71313" }], wowf: [{ version: "1.60.1.71542" }] })).toBe("1.15.9.71313");
+    expect(pickClassicEraBuild({ wowf: [{ version: "1.60.1.71542" }] })).toBeNull();
   });
 });
 

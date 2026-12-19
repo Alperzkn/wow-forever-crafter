@@ -84,7 +84,7 @@ export const useSettings = create<SettingsState>()(
         sort: { key: "profit", dir: "desc" },
       },
       pricesSearch: "",
-      pricesReagentsOnly: true,
+      pricesReagentsOnly: false,
       character: null,
       shopping: [],
 
@@ -132,6 +132,14 @@ export const useSettings = create<SettingsState>()(
       removeFromShopping: (spellId) => set((s) => ({ shopping: s.shopping.filter((e) => e.spellId !== spellId) })),
       clearShopping: () => set({ shopping: [] }),
     }),
-    { name: "wow-forever-crafter", version: 1 },
+    {
+      name: "wow-forever-crafter",
+      version: 2,
+      // v2 (Dec 2026): the Prices page shows every traded item by default; the reagents-only filter is opt-in.
+      migrate: (persisted, version) => {
+        const state = (persisted ?? {}) as Record<string, unknown>;
+        return version < 2 ? { ...state, pricesReagentsOnly: false } : state;
+      },
+    },
   ),
 );

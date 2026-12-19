@@ -101,16 +101,20 @@ export function fixtureTables(): ImportTables {
       { ID: "2459", ClassID: "0", SubclassID: "1", InventoryType: "0", IconFileDataID: "134875" },
       { ID: "7453", ClassID: "9", SubclassID: "1", InventoryType: "0" },
       { ID: "2996", ClassID: "7", SubclassID: "5", InventoryType: "0", IconFileDataID: "132891" },
+      { ID: "944", ClassID: "2", SubclassID: "10", InventoryType: "17", IconFileDataID: "135168" },
+      { ID: "263015", ClassID: "2", SubclassID: "10", InventoryType: "17" },
     ],
     ItemClass: [
       { ID: "1", ClassID: "0", ClassName_lang: "Consumable" },
       { ID: "10", ClassID: "9", ClassName_lang: "Recipe" },
       { ID: "8", ClassID: "7", ClassName_lang: "Trade Goods" },
+      { ID: "3", ClassID: "2", ClassName_lang: "Weapon" },
     ],
     ItemSubClass: [
       { ID: "2", ClassID: "0", SubClassID: "1", DisplayName_lang: "Potion" },
       { ID: "50", ClassID: "9", SubClassID: "1", DisplayName_lang: "Leatherworking" },
       { ID: "40", ClassID: "7", SubClassID: "5", DisplayName_lang: "Cloth" },
+      { ID: "5", ClassID: "2", SubClassID: "10", DisplayName_lang: "Staff" },
     ],
     ItemXItemEffect: [
       { ID: "1", ItemEffectID: "97296", ItemID: "2459" },
@@ -127,9 +131,15 @@ export function fixtureTables(): ImportTables {
     ],
     SpellMisc: [{ ID: "321402", SpellID: "2379", DurationIndex: "8" }],
     SpellDuration: [{ ID: "8", Duration: "15000" }],
+    // Classic Era item table: names for items the Forever client table lacks (2589 must NOT override Forever's row)
+    ItemSparseFallback: [
+      { ID: "944", Display_lang: "Elemental Mage Staff", OverallQualityID: "3", ItemLevel: "42", BuyPrice: "0", SellPrice: "22000", VendorStackCount: "1" },
+      { ID: "2589", Display_lang: "WRONG NAME", OverallQualityID: "4", ItemLevel: "99", BuyPrice: "1", SellPrice: "1", VendorStackCount: "1" },
+    ],
     ManifestInterfaceData: [
       { ID: "134875", FilePath: "interface/icons/", FileName: "INV_Potion_95.blp" },
       { ID: "132891", FilePath: "interface/icons/", FileName: "INV_Fabric_Linen_02.blp" },
+      { ID: "135168", FilePath: "interface/icons/", FileName: "INV_Staff_13.blp" },
     ],
   };
 }

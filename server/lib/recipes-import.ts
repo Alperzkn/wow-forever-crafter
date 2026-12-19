@@ -105,6 +105,20 @@ export function pickForeverBuild(builds: unknown): string | null {
   return forever[0].version;
 }
 
+async function resolveEraBuild(log: Logger): Promise<string | null> {
+  try {
+    const res = await fetch(`${WAGO}/api/builds`);
+    if (res.ok) {
+      const build = pickClassicEraBuild(await res.json());
+      if (build) log(`Classic Era build for fallback item names: ${build}`);
+      return build;
+    }
+  } catch (err) {
+    log(`Classic Era build list unavailable (${(err as Error).message}); no fallback item names this run`);
+  }
+  return null;
+}
+
 async function resolveBuild(log: Logger): Promise<string> {
   if (config.wagoBuild) {
     log(`Using pinned build ${config.wagoBuild} (WAGO_BUILD)`);
@@ -173,7 +187,61 @@ function indexedColumns(headers: string[], base: string): Map<number, string> {
 
 // ---------- the build ----------
 
-export type ImportTables = Record<Table, Row[]>;
+export type ImportTables = Record<Table, Row[]> & {
+  /** ItemSparse rows from the newest Classic Era build: names for items the Forever client table lacks (never overrides) */
+  ItemSparseFallback?: Row[];
+};
+
+/** Placeholder quality for items known only by class (no name in any table). */
+export const QUALITY_UNKNOWN = -1;
+
+/**
+ * Item rows to export, in priority order: Forever's ItemSparse, then Classic Era rows for ids Forever lacks, then
+ * a labelled placeholder ("Item #263015 (Staff)") for ids that only the Item table knows, so traded items without a
+ * public name still show their class and can be searched.
+ */
+export function itemSourceRows(t: ImportTables): Row[] {
+  const seen = new Set<number>();
+  const out: Row[] = [];
+  const add = (r: Row) => {
+    const id = int(pick(r, "ID"));
+    const name = pick(r, "Display_lang", "Display", "Name_lang");
+    if (!id || !name || seen.has(id)) return;
+    seen.add(id);
+    out.push(r);
+  };
+  for (const r of t.ItemSparse) add(r);
+  for (const r of t.ItemSparseFallback ?? []) add(r);
+  const className = new Map<number, string>();
+  for (const r of t.ItemClass) className.set(int(pick(r, "ClassID")), pick(r, "ClassName_lang", "ClassName") ?? "");
+  const subclassName = new Map<string, string>();
+  for (const r of t.ItemSubClass) subclassName.set(`${int(pick(r, "ClassID"))}:${int(pick(r, "SubClassID", "SubclassID"))}`, pick(r, "DisplayName_lang", "DisplayName") ?? "");
+  for (const r of t.Item) {
+    const id = int(pick(r, "ID"));
+    if (!id || seen.has(id)) continue;
+    const classId = int(pick(r, "ClassID"));
+    const label = [className.get(classId), subclassName.get(`${classId}:${int(pick(r, "SubclassID", "SubClassID"))}`)].filter(Boolean).join(" · ");
+    add({ ID: String(id), Display_lang: `Item #${id}${label ? ` (${label})` : ""}`, OverallQualityID: String(QUALITY_UNKNOWN), ItemLevel: "0", BuyPrice: "0", SellPrice: "0", VendorStackCount: "1" });
+  }
+  return out;
+}
+
+/** Pick the newest Classic Era build (its ItemSparse names the classic items Forever's table omits). */
+export function pickClassicEraBuild(builds: unknown): string | null {
+  if (!builds || typeof builds !== "object" || Array.isArray(builds)) return null;
+  const list = (builds as Record<string, unknown>).wow_classic_era;
+  if (!Array.isArray(list)) return null;
+  const versions = list.map((b) => (b && typeof b === "object" ? (b as WagoBuild).version : null)).filter((v): v is string => typeof v === "string");
+  if (!versions.length) return null;
+  const key = (v: string) => v.split(".").map((n) => Number(n) || 0);
+  versions.sort((a, b) => {
+    const ka = key(a);
+    const kb = key(b);
+    for (let i = 0; i < Math.max(ka.length, kb.length); i++) if ((ka[i] ?? 0) !== (kb[i] ?? 0)) return (kb[i] ?? 0) - (ka[i] ?? 0);
+    return 0;
+  });
+  return versions[0];
+}
 
 export function buildRecipeData(t: ImportTables, build: string): { recipes: RecipeData; items: ItemsFile } {
   const generatedAt = new Date().toISOString();
@@ -271,16 +339,15 @@ export function buildRecipeData(t: ImportTables, build: string): { recipes: Reci
     if (icon) iconByItem.set(int(pick(r, "ID")), icon);
   }
 
-  // Items: keep every named item (names are needed for the price browser too)
+  // Items: every named item (Forever table, then Classic Era fallback, then class-only placeholders)
   const items: ItemRow[] = [];
-  for (const r of t.ItemSparse) {
+  for (const r of itemSourceRows(t)) {
     const id = int(pick(r, "ID"));
-    const name = pick(r, "Display_lang", "Display", "Name_lang");
-    if (!id || !name) continue;
+    const name = pick(r, "Display_lang", "Display", "Name_lang")!;
     items.push([
       id,
       name,
-      int(pick(r, "OverallQualityID", "Quality")),
+      Number(pick(r, "OverallQualityID", "Quality") ?? 0),
       int(pick(r, "ItemLevel")),
       int(pick(r, "BuyPrice")),
       int(pick(r, "SellPrice")),
@@ -410,10 +477,9 @@ export function buildItemDetails(t: ImportTables, build: string): ItemDetailsFil
   const emptyContext: SpellTextContext = { points: [], periods: [], durationMs: null, lookup: spellContext, describe, name };
 
   const items: Record<string, ItemDetails> = {};
-  for (const r of t.ItemSparse) {
+  for (const r of itemSourceRows(t)) {
     const id = int(pick(r, "ID"));
-    const name = pick(r, "Display_lang", "Display", "Name_lang");
-    if (!id || !name) continue;
+    const name = pick(r, "Display_lang", "Display", "Name_lang")!;
     const item = itemRows.get(id);
     const classId = item ? int(pick(item, "ClassID")) : null;
     const subclassId = item ? int(pick(item, "SubclassID", "SubClassID")) : null;
@@ -464,6 +530,12 @@ export async function importRecipes(log: Logger = console.log): Promise<RecipeDa
   const build = await resolveBuild(log);
   const tables = {} as ImportTables;
   for (const table of TABLES) tables[table] = await loadTable(table, build, log);
+  const eraBuild = await resolveEraBuild(log);
+  if (eraBuild) {
+    tables.ItemSparseFallback = await loadTable("ItemSparse", eraBuild, log);
+    const have = new Set(tables.ItemSparse.map((r) => pick(r, "ID")));
+    log(`fallback names: ${tables.ItemSparseFallback.filter((r) => !have.has(pick(r, "ID"))).length.toLocaleString("en-US")} items not in the Forever table`);
+  }
   const { recipes, items } = buildRecipeData(tables, build);
   await writeJson(paths.recipes, recipes);
   await writeJson(paths.items, items);
