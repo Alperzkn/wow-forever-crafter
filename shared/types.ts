@@ -146,6 +146,26 @@ export interface DbStatus {
   dailyDays: number;
 }
 
+export type Verdict = "cheap" | "normal" | "expensive";
+
+/** One weekday (0 = Sunday, UTC) or one UTC hour of a profile. */
+export interface ProfileBucket {
+  index: number;
+  /** Mean of the bucket vs the overall mean, in percent; null when the bucket has no samples */
+  pct: number | null;
+  samples: number;
+  /** Mean quantity listed (hour profiles only) */
+  qty: number | null;
+}
+
+export interface Profile {
+  ready: boolean;
+  /** Distinct UTC days of data behind the profile */
+  days: number;
+  needDays: number;
+  buckets: ProfileBucket[];
+}
+
 export interface HistoryResponse {
   itemId: number;
   hourly: HistoryPoint[];
