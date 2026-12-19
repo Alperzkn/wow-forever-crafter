@@ -3,12 +3,13 @@ import path from "node:path";
 import { Hono } from "hono";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
-import type { HistoryResponse, StatusResponse } from "../shared/types.ts";
+import { HISTORY_RANGES, type HistoryRange, type HistoryResponse, type ItemHistoryResponse, type Recipe, type RecipeData, type StatusResponse } from "../shared/types.ts";
 import { config, isConfigured, paths } from "./config.ts";
 import { BlizzardError } from "./lib/blizzard.ts";
 import { fetchCharacterProfessions } from "./lib/character.ts";
 import { readJson } from "./lib/files.ts";
-import { dbStats, legacyHistory } from "./lib/price-store.ts";
+import { dbStats, itemPoints, legacyHistory } from "./lib/price-store.ts";
+import { itemAnalysis, marketFor, parseAnalysisRequest, recipeTimingFor } from "./lib/analysis.ts";
 import { importRecipes } from "./lib/recipes-import.ts";
 import { clearItemDetailsCache, getItemDetails } from "./lib/item-details.ts";
 import { addonStatus, configureAddon, exportAddon } from "./lib/addon.ts";
@@ -34,12 +35,17 @@ const app = new Hono();
 let importing = false;
 let importLog: string[] = [];
 let recipesMeta: StatusResponse["recipes"] = null;
+/** Recipe list kept in memory for the analysis endpoints; reloaded after an import. */
+let recipeList: Recipe[] = [];
 
 async function loadRecipesMeta() {
-  const r = await readJson<{ build: string; generatedAt: string; recipes: unknown[] }>(paths.recipes);
+  const r = await readJson<RecipeData>(paths.recipes);
   const i = await readJson<{ items: unknown[] }>(paths.items);
   recipesMeta = r ? { build: r.build, generatedAt: r.generatedAt, recipeCount: r.recipes.length, itemCount: i?.items.length ?? 0 } : null;
+  recipeList = r?.recipes ?? [];
 }
+
+const nowSec = () => Math.floor(Date.now() / 1000);
 await loadRecipesMeta();
 
 configureAddon({ build: () => recipesMeta?.build ?? null });
@@ -105,8 +111,50 @@ app.get("/api/history", (c) => {
   const house = Number(c.req.query("house"));
   const item = c.req.query("item");
   if (!house || !item) return c.json({ error: "house and item query parameters required" }, 400);
-  const body: HistoryResponse = { itemId: Number(item), ...legacyHistory(getDb(), house, Number(item), Math.floor(Date.now() / 1000)) };
+  const body: HistoryResponse = { itemId: Number(item), ...legacyHistory(getDb(), house, Number(item), nowSec()) };
   return c.json(body);
+});
+
+/** Positive-integer route param or null. */
+const intParam = (raw: string) => {
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : null;
+};
+
+app.get("/api/item/:id/history", (c) => {
+  const id = intParam(c.req.param("id"));
+  const house = Number(c.req.query("house"));
+  const range = c.req.query("range") as HistoryRange | undefined;
+  if (!id || !house) return c.json({ error: "item id and house are required" }, 400);
+  if (!range || !HISTORY_RANGES.includes(range)) return c.json({ error: `range must be one of ${HISTORY_RANGES.join(", ")}` }, 400);
+  const body: ItemHistoryResponse = { itemId: id, range, points: itemPoints(getDb(), house, id, range, nowSec()) };
+  return c.json(body);
+});
+
+app.get("/api/item/:id/analysis", (c) => {
+  const id = intParam(c.req.param("id"));
+  const house = Number(c.req.query("house"));
+  if (!id || !house) return c.json({ error: "item id and house are required" }, 400);
+  return c.json(itemAnalysis(getDb(), house, id, getPrices(house).items[id], nowSec()));
+});
+
+app.post("/api/recipe/:spellId/timing", async (c) => {
+  const spellId = intParam(c.req.param("spellId"));
+  const house = Number(c.req.query("house"));
+  if (!spellId || !house) return c.json({ error: "spell id and house are required" }, 400);
+  const req = parseAnalysisRequest(await c.req.json().catch(() => null));
+  if (!req) return c.json({ error: "body must be { basis: min|p10|market, cut: 0..100, vendor: { [itemId]: copper }, knownRecipes?: number[] }" }, 400);
+  const recipe = recipeList.find((r) => r.spellId === spellId);
+  if (!recipe) return c.json({ error: `No recipe with spell id ${spellId}` }, 404);
+  return c.json(recipeTimingFor(getDb(), house, recipe, req, getPrices(house).items, nowSec()));
+});
+
+app.post("/api/market", async (c) => {
+  const house = Number(c.req.query("house"));
+  if (!house) return c.json({ error: "house query parameter required" }, 400);
+  const req = parseAnalysisRequest(await c.req.json().catch(() => null));
+  if (!req) return c.json({ error: "body must be { basis: min|p10|market, cut: 0..100, vendor: { [itemId]: copper }, knownRecipes?: number[] }" }, 400);
+  return c.json(marketFor(getDb(), house, recipeList, req, getPrices(house).items, nowSec()));
 });
 
 app.get("/api/recipes", async (c) => {

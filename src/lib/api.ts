@@ -2,15 +2,21 @@ import { useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   AddonStatus,
+  AnalysisRequest,
   CharacterProfessionsResponse,
+  HistoryRange,
   HistoryResponse,
   HouseInfo,
+  ItemAnalysis,
   ItemDetails,
+  ItemHistoryResponse,
   ItemInfo,
   ItemsFile,
+  MarketResponse,
   PricesResponse,
   Recipe,
   RecipeData,
+  RecipeTiming,
   StatusResponse,
 } from "@shared/types.ts";
 import { useShallow } from "zustand/react/shallow";
@@ -48,6 +54,11 @@ export const api = {
   refresh: (house?: number) => request<unknown>(`/api/refresh${house ? `?house=${house}` : ""}`, { method: "POST" }),
   prices: (house: number) => request<PricesResponse>(`/api/prices?house=${house}`),
   history: (house: number, item: number) => request<HistoryResponse>(`/api/history?house=${house}&item=${item}`),
+  itemHistory: (house: number, item: number, range: HistoryRange) => request<ItemHistoryResponse>(`/api/item/${item}/history?house=${house}&range=${range}`),
+  itemAnalysis: (house: number, item: number) => request<ItemAnalysis>(`/api/item/${item}/analysis?house=${house}`),
+  recipeTiming: (house: number, spellId: number, body: AnalysisRequest) =>
+    request<RecipeTiming>(`/api/recipe/${spellId}/timing?house=${house}`, { method: "POST", body: JSON.stringify(body) }),
+  market: (house: number, body: AnalysisRequest) => request<MarketResponse>(`/api/market?house=${house}`, { method: "POST", body: JSON.stringify(body) }),
   recipes: () => request<RecipeData>("/api/recipes"),
   items: () => request<ItemsFile>("/api/items"),
   item: (id: number) => request<ItemDetails>(`/api/item/${id}`),
@@ -136,14 +147,69 @@ export function useHistory(itemId: number | null) {
   });
 }
 
+export function useItemHistory(itemId: number | null, range: HistoryRange) {
+  const houseId = useSettings((s) => s.houseId);
+  return useQuery({
+    queryKey: ["item-history", houseId, itemId, range],
+    queryFn: () => api.itemHistory(houseId!, itemId!, range),
+    enabled: houseId != null && itemId != null,
+    staleTime: 5 * 60_000,
+  });
+}
+
+export function useItemAnalysis(itemId: number | null) {
+  const houseId = useSettings((s) => s.houseId);
+  return useQuery({
+    queryKey: ["item-analysis", houseId, itemId],
+    queryFn: () => api.itemAnalysis(houseId!, itemId!),
+    enabled: houseId != null && itemId != null,
+    staleTime: 5 * 60_000,
+  });
+}
+
+/** The pricing inputs the analysis endpoints need, taken from the browser's settings. */
+export function useAnalysisRequest(): AnalysisRequest {
+  const basis = useSettings((s) => s.basis);
+  const cut = useSettings((s) => s.ahCutPct);
+  const vendor = useVendorPrices();
+  const recipes = useRecipes();
+  const known = useKnownRecipes();
+  return useMemo(() => {
+    const body: AnalysisRequest = { basis, cut, vendor: vendor.prices };
+    if (known.hasCharacter) body.knownRecipes = (recipes.data?.recipes ?? []).filter(known.isKnown).map((r) => r.spellId);
+    return body;
+  }, [basis, cut, vendor.prices, recipes.data, known]);
+}
+
+export function useRecipeTiming(spellId: number | null) {
+  const houseId = useSettings((s) => s.houseId);
+  const body = useAnalysisRequest();
+  return useQuery({
+    queryKey: ["timing", houseId, spellId, body],
+    queryFn: () => api.recipeTiming(houseId!, spellId!, body),
+    enabled: houseId != null && spellId != null,
+    staleTime: 5 * 60_000,
+  });
+}
+
+export function useMarket() {
+  const houseId = useSettings((s) => s.houseId);
+  const body = useAnalysisRequest();
+  return useQuery({
+    queryKey: ["market", houseId, body],
+    queryFn: () => api.market(houseId!, body),
+    enabled: houseId != null,
+    staleTime: 5 * 60_000,
+    placeholderData: (prev) => prev,
+  });
+}
+
 export function useRefresh() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (house?: number) => api.refresh(house),
     onSettled: () => {
-      void qc.invalidateQueries({ queryKey: ["status"] });
-      void qc.invalidateQueries({ queryKey: ["prices"] });
-      void qc.invalidateQueries({ queryKey: ["history"] });
+      for (const key of ["status", "prices", "history", "item-history", "item-analysis", "timing", "market"]) void qc.invalidateQueries({ queryKey: [key] });
     },
   });
 }
