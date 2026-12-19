@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatWindow, localHourLabel } from "../shared/windows.ts";
+import { formatWindow, localHourLabel, localHourOrder } from "../shared/windows.ts";
 
 const utc = { locale: "en-US", timeZone: "UTC" };
 const ist = { locale: "en-US", timeZone: "Europe/Istanbul" };
@@ -19,5 +19,16 @@ describe("formatWindow", () => {
   });
   it("labels one hour", () => {
     expect(localHourLabel(22, ist)).toBe("01:00");
+  });
+});
+
+describe("localHourOrder", () => {
+  it("lists UTC hours starting at local midnight", () => {
+    expect(localHourOrder(ist).slice(0, 4)).toEqual([21, 22, 23, 0]);
+    expect(localHourOrder(utc)[0]).toBe(0);
+    expect(localHourOrder(ist)).toHaveLength(24);
+  });
+  it("keeps a weekday-only label when hours are ready but sparse", () => {
+    expect(formatWindow({ weekday: 2, hour: null, weekdayReady: true, hourReady: true }, utc)).toBe("Tue");
   });
 });

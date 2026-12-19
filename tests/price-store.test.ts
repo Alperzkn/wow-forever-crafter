@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { openDb } from "../server/lib/db.ts";
-import { dbStats, itemPoints, legacyHistory, migrateJsonHistory, recordSnapshot, withMarket, type Retention } from "../server/lib/price-store.ts";
+import { dbStats, itemPoints, legacyHistory, migrateAllJsonHistory, migrateJsonHistory, recordSnapshot, withMarket, type Retention } from "../server/lib/price-store.ts";
 import type { ItemStats } from "../shared/types.ts";
 
 const H = 3600;
@@ -68,6 +68,12 @@ describe("reads", () => {
     expect(e.market).toBeGreaterThan(100);
     expect(e.market).toBeLessThan(150);
     expect(withMarket(db, 1, { "404": s(10)["2589"] }, T0)["404"]).toMatchObject({ market: null, trend: null });
+  });
+  it("has no trend when the only older snapshot is more than 30 h old", () => {
+    const db = openDb(":memory:");
+    recordSnapshot(db, 1, T0 - 40 * H, s(100), R);
+    recordSnapshot(db, 1, T0, s(150), R);
+    expect(withMarket(db, 1, s(150), T0)["2589"].trend).toBeNull();
   });
   it("caches per latest snapshot and stats object, and invalidates on write", () => {
     const db = seeded();
@@ -135,5 +141,23 @@ describe("migrateJsonHistory", () => {
     expect(migrateJsonHistory(db, 1, file)).toBeNull();
     expect(fs.existsSync(file)).toBe(true);
     expect(migrateJsonHistory(db, 1, path.join(path.dirname(file), "nope.json"))).toBeNull();
+  });
+});
+
+describe("migrateAllJsonHistory", () => {
+  it("migrates every <house>.json in the folder and reports per house", () => {
+    const db = openDb(":memory:");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fc-migrate-all-"));
+    const point = { t: T0 * 1000, items: { "2589": [95, 100, 50] } };
+    fs.writeFileSync(path.join(dir, "110.json"), JSON.stringify({ houseId: 110, hourly: [point], daily: [] }));
+    fs.writeFileSync(path.join(dir, "111.json"), JSON.stringify({ houseId: 111, hourly: [point, { ...point, t: (T0 + H) * 1000 }], daily: [] }));
+    fs.writeFileSync(path.join(dir, "notes.txt"), "ignore me");
+    expect(migrateAllJsonHistory(db, dir)).toEqual([
+      { house: 110, hourly: 1, daily: 0 },
+      { house: 111, hourly: 2, daily: 0 },
+    ]);
+    expect(fs.readdirSync(dir).sort()).toEqual(["110.json.migrated", "111.json.migrated", "notes.txt"]);
+    expect(migrateAllJsonHistory(db, dir)).toEqual([]);
+    expect(migrateAllJsonHistory(db, path.join(dir, "missing"))).toEqual([]);
   });
 });

@@ -13,7 +13,7 @@ import {
 } from "./blizzard.ts";
 import { readJson, writeJson } from "./files.ts";
 import { openDb } from "./db.ts";
-import { migrateJsonHistory, recordSnapshot, withMarket } from "./price-store.ts";
+import { migrateAllJsonHistory, recordSnapshot, withMarket } from "./price-store.ts";
 
 interface Snapshot {
   houseId: number;
@@ -52,20 +52,21 @@ export function getDb(): DatabaseSync {
   return db;
 }
 
-/** Import the old JSON history of a house into SQLite, once. */
-function migrateHouse(id: number) {
-  const result = migrateJsonHistory(getDb(), id, path.join(paths.history, `${id}.json`));
-  if (result) console.log(`[history] house ${id}: migrated ${result.hourly} hourly and ${result.daily} daily points from JSON`);
+/** Import every old JSON history file (tracked houses or not) into SQLite, once. */
+function migrateJson() {
+  for (const r of migrateAllJsonHistory(getDb(), paths.history)) {
+    console.log(`[history] house ${r.house}: migrated ${r.hourly} hourly and ${r.daily} daily points from JSON`);
+  }
 }
 
 export async function initStore() {
   const saved = await readJson<PersistedState>(paths.state);
   if (saved) Object.assign(state, saved);
   db = openDb(paths.db);
+  migrateJson();
   for (const id of state.tracked) {
     const snap = await readJson<Snapshot>(snapshotFile(id));
     if (snap) snapshots.set(id, snap);
-    migrateHouse(id);
   }
 }
 
@@ -96,8 +97,8 @@ export function houseName(id: number) {
 
 export async function setTracked(ids: number[]) {
   state.tracked = [...new Set(ids)].filter((n) => Number.isInteger(n) && n > 0);
+  migrateJson();
   for (const id of state.tracked) {
-    migrateHouse(id);
     if (!snapshots.has(id)) {
       const snap = await readJson<Snapshot>(snapshotFile(id));
       if (snap) snapshots.set(id, snap);

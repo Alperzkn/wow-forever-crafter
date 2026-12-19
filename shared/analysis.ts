@@ -108,15 +108,26 @@ export function turnover(points: { t: number; qty: number }[]): number | null {
 // ---------------------------------------------------------------------------
 // Recipes
 
-/** Start index of the best `width` adjacent buckets (wrapping). Null when empty or any bucket is null; ties → lowest index. */
+/**
+ * Start index of the best `width` adjacent buckets (wrapping). Windows that contain a missing bucket are skipped;
+ * null when no complete window exists. Ties → lowest index.
+ */
 export function bestWindow(means: (number | null)[], width: number, mode: "low" | "high"): number | null {
-  if (!means.length || means.some((m) => m == null)) return null;
   const n = means.length;
   let best: number | null = null;
   let bestSum = 0;
   for (let start = 0; start < n; start++) {
     let sum = 0;
-    for (let k = 0; k < width; k++) sum += means[(start + k) % n] as number;
+    let complete = true;
+    for (let k = 0; k < width; k++) {
+      const m = means[(start + k) % n];
+      if (m == null) {
+        complete = false;
+        break;
+      }
+      sum += m;
+    }
+    if (!complete) continue;
     if (best == null || (mode === "low" ? sum < bestSum : sum > bestSum)) {
       best = start;
       bestSum = sum;
@@ -197,11 +208,12 @@ export function recipeTiming(input: {
       const v = pick(p);
       return v == null ? [] : [{ t: Math.floor(p.t / 1000), value: v }];
     });
+  // hourReady says the data is sufficient; `hour` can still be null for an item too sparse to have 3 adjacent hours
   const window = (weekday: { index: number | null; ready: boolean }, hour: number | null): TimeWindow => ({
     weekday: weekday.index,
     hour,
     weekdayReady: weekday.ready,
-    hourReady: input.hourDays >= HOUR_NEED_DAYS && hour != null,
+    hourReady: input.hourDays >= HOUR_NEED_DAYS,
   });
   return {
     spellId: input.spellId,

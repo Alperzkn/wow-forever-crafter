@@ -15,7 +15,7 @@ import {
 import { formatMoney } from "@shared/money.ts";
 import { computeRecipeProfit } from "@shared/profit.ts";
 import { HISTORY_RANGES, type HistoryPoint, type HistoryRange, type ItemAnalysis, type Profile, type Recipe } from "@shared/types.ts";
-import { localHourLabel, localWeekdayLabels } from "@shared/windows.ts";
+import { localHourLabel, localHourOrder, localWeekdayLabels } from "@shared/windows.ts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -75,7 +75,9 @@ function PriceChart({ points, hourly }: { points: HistoryPoint[]; hourly: boolea
   );
 }
 
-function ProfilePanel({ title, profile, labels, hint }: { title: string; profile: Profile | undefined; labels: string[]; hint: string }) {
+function ProfilePanel({ title, profile, labels, order, hint }: { title: string; profile: Profile | undefined; labels: string[]; order?: number[]; hint: string }) {
+  // Buckets are UTC; `order` lists the indexes in the viewer's local order (hour profiles start at local midnight)
+  const buckets = profile ? (order ?? profile.buckets.map((b) => b.index)).map((i) => profile.buckets[i]) : [];
   return (
     <Card>
       <CardHeader>
@@ -92,7 +94,7 @@ function ProfilePanel({ title, profile, labels, hint }: { title: string; profile
           <>
             <div className="h-40 w-full">
               <ResponsiveContainer>
-                <BarChart data={profile.buckets.map((b) => ({ ...b, label: labels[b.index] }))} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
+                <BarChart data={buckets.map((b) => ({ ...b, label: labels[b.index] }))} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
                   <XAxis dataKey="label" tick={{ fontSize: 10, fill: "var(--muted-foreground)" }} interval={labels.length > 7 ? 2 : 0} />
                   <YAxis tickFormatter={(v: number) => `${v > 0 ? "+" : ""}${Math.round(v)}%`} tick={{ fontSize: 10, fill: "var(--muted-foreground)" }} width={44} />
                   <ChartTooltip
@@ -103,7 +105,7 @@ function ProfilePanel({ title, profile, labels, hint }: { title: string; profile
                     }}
                   />
                   <Bar dataKey="pct" name="Price" isAnimationActive={false}>
-                    {profile.buckets.map((b) => (
+                    {buckets.map((b) => (
                       <Cell key={b.index} fill={(b.pct ?? 0) > 0 ? "var(--color-amber-500)" : "var(--color-emerald-500)"} />
                     ))}
                   </Bar>
@@ -245,7 +247,8 @@ function ItemView({ id }: { id: number }) {
           title="By hour"
           profile={a?.hour}
           labels={Array.from({ length: 24 }, (_, h) => localHourLabel(h))}
-          hint="10th percentile price vs the 30-day average, by local hour of day."
+          order={localHourOrder()}
+          hint="10th percentile price vs the 7-day average, by local hour of day."
         />
       </div>
 

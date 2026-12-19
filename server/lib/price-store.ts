@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { HistoryPoint, HistoryRange, ItemStats, PriceEntry } from "../../shared/types.ts";
 
@@ -143,6 +144,20 @@ export function migrateJsonHistory(db: DatabaseSync, house: number, file: string
   return counts;
 }
 
+/** Migrate every `<house>.json` in the history folder (tracked or not); returns what was imported. */
+export function migrateAllJsonHistory(db: DatabaseSync, dir: string): { house: number; hourly: number; daily: number }[] {
+  if (!fs.existsSync(dir)) return [];
+  const out: { house: number; hourly: number; daily: number }[] = [];
+  for (const name of fs.readdirSync(dir).sort()) {
+    const m = /^(\d+)\.json$/.exec(name);
+    if (!m) continue;
+    const house = Number(m[1]);
+    const result = migrateJsonHistory(db, house, path.join(dir, name));
+    if (result) out.push({ house, ...result });
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Reads
 
@@ -174,11 +189,11 @@ function marketValues(db: DatabaseSync, house: number, nowSec: number): Map<numb
   return out;
 }
 
-/** p10 per item at the snapshot closest to 24 h ago that is at least 18 h old. */
+/** p10 per item at the snapshot closest to 24 h ago, between 18 h and 30 h old (bounded so the index is not sorted whole). */
 function dayOldP10(db: DatabaseSync, house: number, nowSec: number): Map<number, number> {
   const ref = db
-    .prepare("SELECT t FROM hourly WHERE house = ? AND t <= ? ORDER BY ABS(t - ?) LIMIT 1")
-    .get(house, nowSec - 18 * 3600, nowSec - DAY) as { t: number } | undefined;
+    .prepare("SELECT t FROM hourly WHERE house = ? AND t BETWEEN ? AND ? ORDER BY ABS(t - ?) LIMIT 1")
+    .get(house, nowSec - 30 * 3600, nowSec - 18 * 3600, nowSec - DAY) as { t: number } | undefined;
   if (!ref) return new Map();
   const rows = db.prepare("SELECT item, p10 FROM hourly WHERE house = ? AND t = ?").all(house, ref.t) as unknown as { item: number; p10: number }[];
   return new Map(rows.map((r) => [r.item, r.p10]));

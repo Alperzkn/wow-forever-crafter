@@ -136,7 +136,9 @@ describe("bestWindow / bestWeekday", () => {
     means[6] = 300;
     means[7] = 300;
     expect(bestWindow(means, 3, "high")).toBe(5);
-    expect(bestWindow([...means.slice(0, 23), null], 3, "low")).toBeNull();
+    // a missing hour only rules out the windows that contain it
+    expect(bestWindow([...means.slice(0, 23), null], 3, "low")).toBe(0);
+    expect(bestWindow(Array<number | null>(24).fill(null), 3, "low")).toBeNull();
     expect(bestWindow([], 3, "low")).toBeNull();
   });
   it("picks the cheapest weekday once every weekday has 2 samples", () => {
@@ -219,6 +221,11 @@ describe("recipeTiming", () => {
     expect(r.profitTypical).toBeNull();
     expect(r.buy.hourReady).toBe(false);
     expect(r.buy.weekdayReady).toBe(false);
+  });
+  it("is ready but without an hour window when the item is too sparse, once 7 days are in", () => {
+    const sparse = Array<number | null>(24).fill(null);
+    const r = recipeTiming({ spellId: 2330, now: { cost: 100, product: 190, profit: 90 }, series, hourCost: sparse, hourProduct: sparse, hourDays: 9 });
+    expect(r.buy).toEqual({ weekday: 2, hour: null, weekdayReady: true, hourReady: true });
   });
 });
 

@@ -156,8 +156,12 @@ export function useItemAnalysis(itemId: number | null) {
   });
 }
 
-/** The pricing inputs the analysis endpoints need, taken from the browser's settings. */
-export function useAnalysisRequest(): AnalysisRequest {
+/**
+ * The pricing inputs the analysis endpoints need, taken from the browser's settings.
+ * `ready` is false until items, vendor defaults and recipes have loaded, so the server sees one body per page load
+ * instead of one per partially loaded state (each distinct body is a full market computation on the server).
+ */
+export function useAnalysisRequest(): { body: AnalysisRequest; ready: boolean } {
   const basis = useSettings((s) => s.basis);
   const cut = useSettings((s) => s.ahCutPct);
   const vendor = useVendorPrices();
@@ -166,28 +170,28 @@ export function useAnalysisRequest(): AnalysisRequest {
   return useMemo(() => {
     const body: AnalysisRequest = { basis, cut, vendor: vendor.prices };
     if (known.hasCharacter) body.knownRecipes = (recipes.data?.recipes ?? []).filter(known.isKnown).map((r) => r.spellId);
-    return body;
-  }, [basis, cut, vendor.prices, recipes.data, known]);
+    return { body, ready: vendor.ready && recipes.data != null };
+  }, [basis, cut, vendor.prices, vendor.ready, recipes.data, known]);
 }
 
 export function useRecipeTiming(spellId: number | null) {
   const houseId = useSettings((s) => s.houseId);
-  const body = useAnalysisRequest();
+  const { body, ready } = useAnalysisRequest();
   return useQuery({
     queryKey: ["timing", houseId, spellId, body],
     queryFn: () => api.recipeTiming(houseId!, spellId!, body),
-    enabled: houseId != null && spellId != null,
+    enabled: ready && houseId != null && spellId != null,
     staleTime: 5 * 60_000,
   });
 }
 
 export function useMarket() {
   const houseId = useSettings((s) => s.houseId);
-  const body = useAnalysisRequest();
+  const { body, ready } = useAnalysisRequest();
   return useQuery({
     queryKey: ["market", houseId, body],
     queryFn: () => api.market(houseId!, body),
-    enabled: houseId != null,
+    enabled: ready && houseId != null,
     staleTime: 5 * 60_000,
     placeholderData: (prev) => prev,
   });
@@ -208,7 +212,7 @@ export function useRefresh() {
  * plus/minus the user's edits, priced from ItemSparse BuyPrice unless overridden.
  */
 export function useVendorPrices() {
-  const { map: items } = useItems();
+  const { map: items, data: itemsData } = useItems();
   const defaults = useQuery({ queryKey: ["vendor-reagents"], queryFn: api.vendorReagents, staleTime: Infinity });
   const { vendorAdded, vendorRemoved, vendorOverrides } = useSettings(
     useShallow((s) => ({ vendorAdded: s.vendorAdded, vendorRemoved: s.vendorRemoved, vendorOverrides: s.vendorOverrides })),
@@ -226,8 +230,9 @@ export function useVendorPrices() {
       const item = items.get(id);
       if (item && item.buyPrice > 0) prices[id] = item.buyPrice / Math.max(1, item.vendorStack);
     }
-    return { ids: [...ids], prices };
-  }, [defaults.data, vendorAdded, vendorRemoved, vendorOverrides, items]);
+    // ready: the server's default list and the item table (for buy prices) have both arrived
+    return { ids: [...ids], prices, ready: defaults.data != null && itemsData != null };
+  }, [defaults.data, vendorAdded, vendorRemoved, vendorOverrides, items, itemsData]);
 }
 
 export function useRecipeIndex() {

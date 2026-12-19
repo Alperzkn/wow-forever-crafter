@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { openDb } from "../server/lib/db.ts";
 import { recordSnapshot } from "../server/lib/price-store.ts";
-import { itemAnalysis, marketFor, parseAnalysisRequest, recipeTimingFor } from "../server/lib/analysis.ts";
+import { itemAnalysis, marketFor, parseAnalysisRequest, recipeTimingFor, snapshotContext } from "../server/lib/analysis.ts";
 import type { ItemStats, PriceEntry, Recipe } from "../shared/types.ts";
 
 const NOW = Date.UTC(2026, 11, 20, 12) / 1000; // 2026-12-20T12:00Z
@@ -102,5 +102,35 @@ describe("marketFor", () => {
     expect(marketFor(db, 1, [potion], { ...req, cut: 10 }, snapshot, NOW)).not.toBe(a);
     recordSnapshot(db, 1, NOW, { 118: st(200) }, R);
     expect(marketFor(db, 1, [potion], req, snapshot, NOW)).not.toBe(a);
+  });
+});
+
+describe("hourly window and per-snapshot context", () => {
+  const DAY = 86400;
+  /** Hour 3 UTC is dear (1000) in days 8–30 ago and cheap (50) in the last 7 days; everything else 200. */
+  function seededHour3() {
+    const db = openDb(":memory:");
+    for (let i = 30 * 24; i >= 1; i--) {
+      const t = NOW - i * 3600;
+      const hour = Math.floor(t / 3600) % 24;
+      const recent = t >= NOW - 7 * DAY;
+      const p = hour === 3 ? (recent ? 50 : 1000) : 200;
+      recordSnapshot(db, 1, t, { 2447: st(p), 118: st(500) }, R);
+    }
+    return db;
+  }
+  const single: Recipe = { ...potion, reagents: [{ itemId: 2447, count: 1 }] };
+  it("uses the last 7 days of hourly points for the hour windows", () => {
+    const t = recipeTimingFor(seededHour3(), 1, single, req, { 2447: pe(200), 118: pe(500) }, NOW);
+    expect(t.buy.hourReady).toBe(true);
+    expect([1, 2, 3]).toContain(t.buy.hour); // a window containing hour 3
+  });
+  it("reuses the daily buckets and hourly means per snapshot across bodies", () => {
+    const db = seeded();
+    const a = snapshotContext(db, 1, NOW);
+    expect(snapshotContext(db, 1, NOW)).toBe(a);
+    expect(a.hourDays).toBeGreaterThanOrEqual(7);
+    recordSnapshot(db, 1, NOW, { 118: st(200) }, R);
+    expect(snapshotContext(db, 1, NOW)).not.toBe(a);
   });
 });

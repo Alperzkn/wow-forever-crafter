@@ -150,7 +150,9 @@ History moved from `data/history/<house>.json` to SQLite (`data/prices.sqlite`, 
 file is imported once at start and renamed `.migrated` (migrated rows have null median/listings, daily `samples = 0`).
 DB stores seconds, the API returns milliseconds. Analysis is pure in `shared/analysis.ts`; thresholds: typical = median
 of the last 30 daily p10 (>= 7), cheap = rank <= 25 % and <= 0.9 x typical, expensive = rank >= 75 % and >= 1.1 x typical,
-weekday profile ready at 2 samples per weekday, hour profile at 7 days, opportunity = profitNow - typical >= max(1 g, 20 %).
+weekday profile ready at 2 samples per weekday, hour profile at 7 days (hourly queries always span the last 7 days: the
+grouped mean over 30 days took ~6 s at 7,600 items), opportunity = profitNow - typical >= max(1 g, 20 %). Daily buckets and
+hourly means are cached per (house, latest snapshot) in `server/lib/analysis.ts`; the market result per request body on top.
 Endpoints: `GET /api/item/:id/history?house&range=24h|7d|30d|1y`, `GET /api/item/:id/analysis?house`,
 `POST /api/recipe/:spellId/timing?house` and `POST /api/market?house` with body `{ basis, cut, vendor, knownRecipes? }`
 (the browser's settings, so "now" and "typical" use the same `shared/profit.ts` math). A plain click on any `ItemName`

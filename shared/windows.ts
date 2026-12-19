@@ -24,6 +24,12 @@ export function localHourLabel(utcHour: number, opts?: ZoneOptions): string {
   return hourOf(instant(0, utcHour), opts);
 }
 
+/** UTC hours 0–23 ordered so the list starts at the viewer's local midnight. */
+export function localHourOrder(opts?: ZoneOptions): number[] {
+  const localHour = (h: number) => Number(hourOf(instant(0, h), opts).slice(0, 2));
+  return Array.from({ length: 24 }, (_, h) => h).sort((a, b) => localHour(a) - localHour(b));
+}
+
 /** Short weekday labels indexed by UTC weekday (0 = Sunday), converted at 12:00 UTC so the order is stable. */
 export function localWeekdayLabels(opts?: ZoneOptions): string[] {
   return Array.from({ length: 7 }, (_, w) => weekdayOf(instant(w, 12), opts));

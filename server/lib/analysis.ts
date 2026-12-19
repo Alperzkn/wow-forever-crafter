@@ -30,9 +30,12 @@ import { dayOf, latestSnapshotT, onInvalidate } from "./price-store.ts";
 
 /**
  * Fills the pure functions of shared/analysis.ts from SQLite.
- * Windows: the 30 most recent UTC days including today (`day > dayOf(now − 30 d)`), hourly means over the same span.
+ * Daily window: the 30 most recent UTC days including today (`day > dayOf(now − 30 d)`).
+ * Hourly window (hour profiles and hour windows): the last 7 days, as the spec says; it is also what keeps the grouped
+ * query affordable (≈ 1.3 M rows at 7,600 items instead of 5.5 M).
  */
 const DAY = 86_400;
+const HOURLY_WINDOW_DAYS = 7;
 const BASES = new Set(["min", "p10", "market"]);
 
 export function parseAnalysisRequest(body: unknown): AnalysisRequest | null {
@@ -86,9 +89,9 @@ function dailyBuckets(db: DatabaseSync, house: number, nowSec: number, items?: n
   return [...byDay.entries()].map(([day, prices]) => ({ t: noonMs(day), prices }));
 }
 
-/** Mean p10 per item and UTC hour over the last 30 days, plus the number of distinct days covered. */
+/** Mean p10 per item and UTC hour over the last 7 days, plus the number of distinct days covered. */
 function hourlyMeans(db: DatabaseSync, house: number, nowSec: number, items?: number[]): { means: Map<number, (number | null)[]>; days: number } {
-  const from = nowSec - 30 * DAY;
+  const from = nowSec - HOURLY_WINDOW_DAYS * DAY;
   const filter = items ? ` AND item IN (${placeholders(items)})` : "";
   const rows = db
     .prepare(`SELECT item, (t / 3600) % 24 AS h, AVG(p10) AS m FROM hourly WHERE house = ? AND t >= ?${filter} GROUP BY item, h`)
@@ -99,8 +102,30 @@ function hourlyMeans(db: DatabaseSync, house: number, nowSec: number, items?: nu
     if (!arr) means.set(r.item, (arr = Array<number | null>(24).fill(null)));
     arr[r.h] = r.m;
   }
-  const days = (db.prepare("SELECT COUNT(DISTINCT t / 86400) AS n FROM hourly WHERE house = ? AND t >= ?").get(house, from) as { n: number }).n;
+  const filterDays = items ? ` AND item IN (${placeholders(items)})` : "";
+  const days = (
+    db.prepare(`SELECT COUNT(DISTINCT t / 86400) AS n FROM hourly WHERE house = ? AND t >= ?${filterDays}`).get(house, from, ...(items ?? [])) as { n: number }
+  ).n;
   return { means, days };
+}
+
+/** Everything the market computation reads from the database, cached per (house, latest snapshot). */
+export interface SnapshotContext {
+  latestT: number | null;
+  buckets: { t: number; prices: Record<string, PriceEntry> }[];
+  means: Map<number, (number | null)[]>;
+  hourDays: number;
+}
+const contextCache = new Map<number, SnapshotContext>();
+
+export function snapshotContext(db: DatabaseSync, house: number, nowSec: number): SnapshotContext {
+  const latestT = latestSnapshotT(db, house);
+  const cached = contextCache.get(house);
+  if (cached && cached.latestT === latestT) return cached;
+  const { means, days } = hourlyMeans(db, house, nowSec);
+  const ctx: SnapshotContext = { latestT, buckets: dailyBuckets(db, house, nowSec), means, hourDays: days };
+  contextCache.set(house, ctx);
+  return ctx;
 }
 
 function hourlyPointsOf(db: DatabaseSync, house: number, item: number, fromSec: number): TimedValue[] {
@@ -119,8 +144,7 @@ export function itemAnalysis(db: DatabaseSync, house: number, item: number, now:
     .all(house, item, dayBound(nowSec)) as unknown as { day: string; p10: number }[];
   const dailyP10 = daily.map((d) => d.p10);
   const v = now ? verdictOf(now.p10, dailyP10) : null;
-  const hourly = hourlyPointsOf(db, house, item, nowSec - 30 * DAY);
-  const week = hourly.filter((p) => p.t >= nowSec - 7 * DAY);
+  const hourly = hourlyPointsOf(db, house, item, nowSec - HOURLY_WINDOW_DAYS * DAY);
   return {
     itemId: item,
     now: now?.p10 ?? null,
@@ -129,7 +153,7 @@ export function itemAnalysis(db: DatabaseSync, house: number, item: number, now:
     rank: v?.rank ?? null,
     weekday: weekdayProfile(daily.map((d) => ({ t: noonMs(d.day) / 1000, value: d.p10 }))),
     hour: hourProfile(hourly),
-    turnover: turnover(week.map((p) => ({ t: p.t, qty: p.qty ?? 0 }))),
+    turnover: turnover(hourly.map((p) => ({ t: p.t, qty: p.qty ?? 0 }))),
     days: daily.length,
   };
 }
@@ -178,17 +202,18 @@ const MARKET_CACHE_MAX = 8;
 const marketCache = new Map<string, MarketResponse>();
 export function invalidateAnalysisCache() {
   marketCache.clear();
+  contextCache.clear();
 }
 onInvalidate(invalidateAnalysisCache);
 
 export function marketFor(db: DatabaseSync, house: number, recipes: Recipe[], req: AnalysisRequest, snapshot: Record<string, PriceEntry>, nowSec: number): MarketResponse {
-  const latest = latestSnapshotT(db, house);
+  const ctx = snapshotContext(db, house, nowSec);
+  const latest = ctx.latestT;
   const key = `${house}:${latest ?? 0}:${stableJson(req)}`;
   const cached = marketCache.get(key);
   if (cached) return cached;
 
-  const buckets = dailyBuckets(db, house, nowSec);
-  const { means, days } = hourlyMeans(db, house, nowSec);
+  const { buckets, means, hourDays: days } = ctx;
   const known = new Set(req.knownRecipes ?? []);
 
   // Verdict per item: today's p10 against the item's daily p10 series
