@@ -1,20 +1,24 @@
 import { Fragment, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Plus, Search } from "lucide-react";
+import { Line, LineChart, ResponsiveContainer } from "recharts";
 import { computeRecipeProfit, type PriceBasis, type RecipeProfit } from "@shared/profit.ts";
 import { parseMoney } from "@shared/money.ts";
+import type { RecipeSummary } from "@shared/types.ts";
+import { formatWindow } from "@shared/windows.ts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ItemName } from "@/components/item-name";
 import { Money } from "@/components/money";
 import { SetupGuard } from "@/components/setup-guard";
-import { useItems, useKnownRecipes, usePrices, useRecipeIndex, useRecipes, useVendorPrices } from "@/lib/api";
+import { useItems, useKnownRecipes, useMarket, usePrices, useRecipeIndex, useRecipeTiming, useRecipes, useVendorPrices } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useSettings, type SortKey } from "@/store/settings";
 
@@ -59,10 +63,33 @@ function SortHead({ k, children, className }: { k: SortKey; children: React.Reac
   );
 }
 
-function sortValue(p: RecipeProfit, key: SortKey): number | string {
+/** Profit now − typical, in copper; -Infinity while learning so such rows sort last. */
+function vsTypical(summary: RecipeSummary | undefined): number {
+  return summary?.profitNow != null && summary.profitTypical != null ? summary.profitNow - summary.profitTypical : -Infinity;
+}
+
+/** Percentage difference of now vs typical, with sign; null when typical is unknown or 0. */
+function pctDiff(now: number | null | undefined, typical: number | null | undefined): number | null {
+  return now != null && typical ? ((now - typical) / Math.abs(typical)) * 100 : null;
+}
+
+function Pct({ value }: { value: number | null }) {
+  if (value == null) return <span className="text-muted-foreground">—</span>;
+  const tone = value >= 20 ? "text-emerald-500" : value <= -20 ? "text-red-500" : "text-muted-foreground";
+  return (
+    <span className={cn("tabular-nums", tone)}>
+      {value > 0 ? "+" : ""}
+      {Math.round(value)}%
+    </span>
+  );
+}
+
+function sortValue(p: RecipeProfit, key: SortKey, summary: RecipeSummary | undefined): number | string {
   switch (key) {
     case "profit":
       return p.profit ?? -Infinity;
+    case "typical":
+      return vsTypical(summary);
     case "margin":
       return p.margin ?? -Infinity;
     case "cost":
@@ -78,10 +105,64 @@ function sortValue(p: RecipeProfit, key: SortKey): number | string {
   }
 }
 
+function Timing({ spellId }: { spellId: number }) {
+  const timing = useRecipeTiming(spellId);
+  if (timing.isLoading) return <Skeleton className="h-20" />;
+  const t = timing.data;
+  if (!t) return <p className="text-muted-foreground text-sm">Timing unavailable</p>;
+  const line = (label: string, now: number | null, typical: number | null) => (
+    <div className="contents">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="text-right">
+        <Money value={now} />
+      </dd>
+      <dd className="text-muted-foreground text-right">
+        → <Money value={typical} />
+      </dd>
+      <dd className="text-right">
+        <Pct value={pctDiff(now, typical)} />
+      </dd>
+    </div>
+  );
+  const learning = (w: typeof t.buy) => (!w.weekdayReady || !w.hourReady ? <span className="text-muted-foreground"> (learning)</span> : null);
+  const series = t.series.map((p) => ({ t: p.t, profit: p.profit }));
+  return (
+    <div className="grid gap-4 md:grid-cols-[1fr_auto]">
+      <div className="space-y-2 text-sm">
+        <div className="text-muted-foreground text-xs font-medium">Now → typical (30 days)</div>
+        <dl className="grid grid-cols-[auto_auto_auto_auto] gap-x-4 gap-y-1">
+          {line("Materials", t.costNow, t.costTypical)}
+          {line("Product", t.productNow, t.productTypical)}
+          {line("Profit", t.profitNow, t.profitTypical)}
+        </dl>
+        <div>
+          Best time to buy: <span className="font-medium">{formatWindow(t.buy)}</span>
+          {learning(t.buy)}
+        </div>
+        <div>
+          Best time to sell: <span className="font-medium">{formatWindow(t.sell)}</span>
+          {learning(t.sell)}
+        </div>
+      </div>
+      <div className="self-end">
+        <div className="text-muted-foreground mb-1 text-xs">Profit, last 30 days</div>
+        <div className="h-8 w-40">
+          <ResponsiveContainer>
+            <LineChart data={series} margin={{ top: 2, right: 2, bottom: 2, left: 2 }}>
+              <Line type="monotone" dataKey="profit" stroke="var(--color-gold)" strokeWidth={1.5} dot={false} connectNulls={false} isAnimationActive={false} />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function Breakdown({ p }: { p: RecipeProfit }) {
   const { map: items } = useItems();
   return (
-    <div className="bg-muted/40 grid gap-4 rounded-md p-3 md:grid-cols-[1fr_auto]">
+    <div className="bg-muted/40 space-y-4 rounded-md p-3">
+      <div className="grid gap-4 md:grid-cols-[1fr_auto]">
       <table className="self-start text-sm">
         <thead className="text-muted-foreground text-xs">
           <tr>
@@ -135,6 +216,8 @@ function Breakdown({ p }: { p: RecipeProfit }) {
           {p.productQuantity} in {p.productListings} listings
         </dd>
       </dl>
+      </div>
+      <Timing spellId={p.recipe.spellId} />
     </div>
   );
 }
@@ -146,6 +229,8 @@ function CraftingTable() {
   const vendor = useVendorPrices();
   const { professions } = useRecipeIndex();
   const known = useKnownRecipes();
+  const market = useMarket();
+  const byRecipe = market.data?.byRecipe;
   const { basis, ahCutPct, crafting, setCrafting, addToShopping } = useSettings();
   const [expanded, setExpanded] = useState<number | null>(null);
   const [limit, setLimit] = useState(PAGE);
@@ -172,13 +257,13 @@ function CraftingTable() {
     const { key, dir } = crafting.sort;
     const mul = dir === "asc" ? 1 : -1;
     out.sort((a, b) => {
-      const va = sortValue(a, key);
-      const vb = sortValue(b, key);
+      const va = sortValue(a, key, byRecipe?.[a.recipe.spellId]);
+      const vb = sortValue(b, key, byRecipe?.[b.recipe.spellId]);
       if (va === vb) return 0;
       return (va < vb ? -1 : 1) * mul;
     });
     return out;
-  }, [recipes.data, items, prices.data, vendor.prices, basis, ahCutPct, crafting, known]);
+  }, [recipes.data, items, prices.data, vendor.prices, basis, ahCutPct, crafting, known, byRecipe]);
 
   const profitable = rows.filter((r) => (r.profit ?? 0) > 0).length;
   const professionList = recipes.data?.professions ?? [];
@@ -282,6 +367,9 @@ function CraftingTable() {
                 <SortHead k="profit" className="text-right">
                   Profit
                 </SortHead>
+                <SortHead k="typical" className="text-right">
+                  vs typical
+                </SortHead>
                 <SortHead k="margin" className="text-right">
                   Margin
                 </SortHead>
@@ -295,6 +383,7 @@ function CraftingTable() {
               {rows.slice(0, limit).map((p) => {
                 const open = expanded === p.recipe.spellId;
                 const prof = professions.get(p.recipe.professionId);
+                const summary = byRecipe?.[p.recipe.spellId];
                 return (
                   <Fragment key={`${p.recipe.professionId}-${p.recipe.spellId}`}>
                     <TableRow className="cursor-pointer" onClick={() => setExpanded(open ? null : p.recipe.spellId)}>
@@ -303,6 +392,8 @@ function CraftingTable() {
                         <div className="flex items-center gap-2">
                           <span className="font-medium">{p.recipe.name}</span>
                           {known.hasCharacter && known.isKnown(p.recipe) && <Badge variant="success">Known</Badge>}
+                          {summary?.matsCheap && <Badge variant="success">Mats cheap</Badge>}
+                          {summary?.productHigh && <Badge variant="warning">Product high</Badge>}
                         </div>
                         <div className="text-muted-foreground text-xs">{prof?.name}</div>
                       </TableCell>
@@ -332,6 +423,9 @@ function CraftingTable() {
                       <TableCell className="text-right font-medium">
                         <Money value={p.profit} colorize />
                       </TableCell>
+                      <TableCell className="text-right">
+                        <Pct value={pctDiff(summary?.profitNow, summary?.profitTypical)} />
+                      </TableCell>
                       <TableCell className={cn("text-right tabular-nums", (p.margin ?? 0) > 0 ? "text-emerald-500" : (p.margin ?? 0) < 0 ? "text-red-500" : "")}>
                         {p.margin != null ? `${Math.round(p.margin * 100)}%` : "—"}
                       </TableCell>
@@ -352,7 +446,7 @@ function CraftingTable() {
                     </TableRow>
                     {open && (
                       <TableRow className="hover:bg-transparent">
-                        <TableCell colSpan={10}>
+                        <TableCell colSpan={11}>
                           <Breakdown p={p} />
                         </TableCell>
                       </TableRow>
@@ -362,7 +456,7 @@ function CraftingTable() {
               })}
               {!rows.length && (
                 <TableRow>
-                  <TableCell colSpan={10} className="text-muted-foreground py-10 text-center">
+                  <TableCell colSpan={11} className="text-muted-foreground py-10 text-center">
                     No recipes match. Try turning off “Hide unpriced” or clearing the filters.
                   </TableCell>
                 </TableRow>

@@ -4,7 +4,7 @@ import type { PriceBasis } from "@shared/profit.ts";
 import type { CharacterProfession } from "@shared/types.ts";
 
 export type Page = "crafting" | "prices" | "market" | "shopping" | "character" | "settings" | "item";
-export type SortKey = "profit" | "margin" | "cost" | "sell" | "name" | "skill" | "listings";
+export type SortKey = "profit" | "margin" | "cost" | "sell" | "name" | "skill" | "listings" | "typical";
 
 export interface CraftingFilters {
   profession: number | "all";
