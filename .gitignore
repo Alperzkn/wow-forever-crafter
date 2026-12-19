@@ -10,3 +10,4 @@ data/*.json
 .DS_Store
 .superpowers/
 .ds-receipts/
+data/prices.sqlite*

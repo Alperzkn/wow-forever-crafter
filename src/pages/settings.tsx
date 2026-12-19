@@ -50,6 +50,10 @@ function StatusCard() {
         <Ok ok={s.tracked.some((t) => t.fetchedAt)}>
           {s.tracked.length ? `${s.tracked.length} auction house(s) tracked` : "No auction house tracked yet"}
         </Ok>
+        <Ok ok={s.db.hourlyRows > 0}>
+          Price history: {s.db.hourlyRows.toLocaleString("en-US")} hourly and {s.db.dailyRows.toLocaleString("en-US")} daily points (
+          {(s.db.bytes / 1_048_576).toFixed(0)} MB). Hourly points are kept {s.db.hourlyDays} days, daily points {s.db.dailyDays} days.
+        </Ok>
       </CardContent>
     </Card>
   );

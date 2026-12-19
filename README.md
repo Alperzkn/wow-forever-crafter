@@ -3,7 +3,12 @@
 Tracks **WoW: Forever** auction house prices and shows which crafts are profitable, so you can decide in game whether to craft.
 
 - **Crafting**: every recipe's reagent cost (AH or vendor, whichever is cheaper) against what the product sells for after the AH cut. Sort by profit or margin, filter by profession or your known recipes, and expand a row for the breakdown.
-- **Prices**: current lowest / 10th-percentile / median / market value per item, 24 h trend, and a price history chart.
+- **Prices**: current lowest / 10th-percentile / median / market value per item and the 24 h trend. Click any item name
+  anywhere in the app to open its **Item page**: a 24h / 7d / 30d / 1y chart, the typical price and a cheap / normal /
+  expensive verdict, weekday and hour-of-day patterns, and the recipes that make or use it. Cmd/Ctrl-click keeps the Wowhead link.
+- **Market**: what is unusually profitable to craft today, which materials are cheap and which products are dear compared
+  with their 30-day typical, and a per-recipe table of the best time to buy and to sell. The Crafting page shows the same
+  "vs typical" figure per recipe and a timing block in the expanded row.
 - **Shopping list**: add crafts, get the total reagents to buy, with cost, revenue and profit.
 - **Character**: loads your professions from Blizzard's API, so you can show only the recipes you know.
 - **Settings**: track auction houses, import recipe data, AH cut, price basis, and vendor reagents.
@@ -44,7 +49,7 @@ Prices are snapshotted every `REFRESH_MINUTES` (default 60) while the server run
 | `npm run dev` | API (watch mode) + Vite dev server |
 | `npm run recipes` | Import recipes + items from wago.tools (newest Forever build, or `WAGO_BUILD`) |
 | `npm run fetch` | List auction houses from the API (`npm run fetch -- 113` snapshots house 113) |
-| `npm test` | Unit tests (importer, aggregation, history, profit math) |
+| `npm test` | Unit tests (importer, aggregation, price store, analysis, profit math, addon Lua) |
 | `npm run typecheck` | TypeScript check for UI and server |
 
 ## How it works
@@ -60,10 +65,18 @@ WoW: Forever is undocumented. This app uses what the community has mapped since 
 
 Each snapshot is reduced to per-item **min**, quantity-weighted **10th percentile**, **median**, **quantity** and **listings**. Bid-only auctions are skipped.
 
-- **History**: hourly points are kept for 72 h, and daily roll-ups for `HISTORY_DAYS`.
+- **History**: every snapshot's per-item stats go into SQLite (`data/prices.sqlite`, Node's built-in `node:sqlite`, so
+  Node 22.13 or newer). Hourly points are kept `HOURLY_DAYS` (default 30) and daily roll-ups `DAILY_DAYS` (default 400).
+  On the first start after upgrading, the old `data/history/<house>.json` files are imported once and renamed to
+  `.json.migrated`; delete them when you are happy with the result.
 - **Market value**: recency-weighted average of the daily 10th percentile over the last 14 days.
+- **Analysis**: "typical" is the median of the last 30 daily 10th-percentile prices (needs 7 days). An item is *cheap* when
+  today's price ranks in the bottom quarter of those 30 days and is at least 10 % under typical, *expensive* in the top
+  quarter and at least 10 % over. Weekday patterns need 2 samples per weekday (14 days), hour-of-day patterns 7 days of
+  hourly points; until then the panels say "Learning". Buy/sell windows are the cheapest (dearest) weekday and the
+  cheapest (dearest) 3 adjacent hours, shown in your local time.
 
-Everything is stored as JSON under `data/` (git-ignored).
+Snapshots, state and recipe data are JSON under `data/`; the price history is the SQLite file next to them (all git-ignored).
 
 Because the API is undocumented it can change without notice. If snapshots start failing, check the error on the Settings page; the endpoint paths are all in `server/lib/store.ts`.
 
@@ -120,10 +133,12 @@ the time since your last reload. The server must be running for the file to upda
 ```
 server/            Hono API, Blizzard client, snapshot store, recipe importer
   lib/aggregate.ts   auctions → per-item stats
-  lib/history.ts     hourly/daily history, market value, trend
+  lib/db.ts          SQLite schema (data/prices.sqlite)
+  lib/price-store.ts snapshot writes, daily roll-up, JSON migration, market value, trend, item points
+  lib/analysis.ts    item analysis, recipe timing and market opportunities (SQL → shared/analysis.ts)
   lib/store.ts       houses, tracked houses, snapshots, scheduler
   lib/recipes-import.ts
-shared/            types, profit math, money formatting (used by server, UI and tests)
+shared/            types, profit math, analysis statistics, window labels, money formatting (used by server, UI and tests)
 src/               React app (pages/, components/ui = shadcn components, store/ = zustand)
 tests/             vitest tests + fixture tables; make-demo-data.ts writes synthetic data for UI checks
 ```

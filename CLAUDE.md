@@ -29,7 +29,7 @@ npm test           # vitest (incl. Lua addon tests under fengari)
 npm run typecheck
 ```
 
-`.env` holds `BLIZZARD_CLIENT_ID`, `BLIZZARD_CLIENT_SECRET`, `REGION`, `RULESET_ID`, `REFRESH_MINUTES`, `HISTORY_DAYS`, `PORT`, optional `WAGO_BUILD` and `WOW_ADDONS_DIR`.
+`.env` holds `BLIZZARD_CLIENT_ID`, `BLIZZARD_CLIENT_SECRET`, `REGION`, `RULESET_ID`, `REFRESH_MINUTES`, `HOURLY_DAYS`, `DAILY_DAYS`, `PORT`, optional `WAGO_BUILD` and `WOW_ADDONS_DIR`. (`HISTORY_DAYS` is retired; the server logs a hint if it is still set.) Node >= 22.13 (built-in `node:sqlite`).
 **Never read, print or commit `.env`.**
 
 ## Layout
@@ -39,10 +39,13 @@ server/index.ts              Hono routes (/api/status, houses, tracked, refresh,
                              recipes/import, vendor-reagents, character/professions); serves dist/ in production
 server/config.ts             env + data paths
 server/lib/blizzard.ts       OAuth client-credentials token + apiGet(path, "static"|"dynamic"|"profile") with retries
-server/lib/store.ts          house list, tracked houses, snapshots, hourly scheduler, getPrices/getHistory
+server/lib/store.ts          house list, tracked houses, snapshots, hourly scheduler, getPrices, getDb
 server/lib/aggregate.ts      raw auctions -> per-item {min, p10, median, quantity, listings} (quantity-weighted)
-server/lib/history.ts        hourly points (72h) + daily rollups (HISTORY_DAYS); market value = 0.85^age-weighted
-                             avg of daily p10 over 14 days; 24h trend
+server/lib/db.ts             openDb(): data/prices.sqlite, schema v1 (hourly, daily, meta), WAL
+server/lib/price-store.ts    recordSnapshot (hourly rows + daily rollup + retention), migrateJsonHistory (once),
+                             withMarket (market = 0.85^age-weighted avg of daily p10 over 14 days; 24h trend), itemPoints
+server/lib/analysis.ts       SQL -> shared/analysis.ts: itemAnalysis, recipeTimingFor, marketFor (cached per snapshot),
+                             parseAnalysisRequest for the POST bodies
 server/lib/recipes-import.ts wago.tools DB2 CSV -> data/recipes.json + data/items.json + data/item-details.json
 server/lib/item-details.ts   serves one item's tooltip record from item-details.json (cached in memory)
 server/lib/character.ts      profile API professions -> known recipes
@@ -54,9 +57,12 @@ tests/lua/                   fengari Lua VM helper (run.ts) + WoW API / CraftPro
 shared/                      types.ts, profit.ts (profit math, shared by UI and tests), money.ts (g/s/c),
                              houses.ts (house id -> ruleset), spelltext.ts ($s1/$d spell description renderer)
                              icons.ts (icon name -> render.worldofwarcraft.com URL)
+                             analysis.ts (pure statistics: typical, verdict, profiles, turnover, windows, recipe series,
+                             timing, opportunities), windows.ts (UTC weekday/hour -> local "Tue · 03:00–06:00")
 src/components/item-tooltip.tsx  Wowhead-style hover tooltip (client data + AH stats + recipe links); ItemName wraps it
 src/components/item-icon.tsx     item icon <img> from Blizzard's CDN; hides itself on 404. Used by ItemName and the tooltip
-src/pages/                   crafting, prices (+history dialog), shopping, character, settings
+src/pages/                   crafting (+ "vs typical" column, timing block), prices, item (history chart, verdict,
+                             profiles, recipes), market (craft/buy/sell now + timing table), shopping, character, settings
 src/lib/api.ts               fetch wrappers + react-query hooks (useVendorPrices, useKnownRecipes, ...)
 tests/                       vitest + fixtures; make-demo-data.ts writes synthetic data for UI checks
 data/vendor-reagents.json    starter list of vendor-sold reagent item IDs (from Classic; needs verifying)
@@ -138,6 +144,19 @@ no-craftprofit / no-data / wrong-house / stale, each with one chat line; `/fc`, 
 (`tests/addon-core.test.ts`, 22 tests). Spec: `docs/superpowers/specs/2026-11-29-ingame-addon-design.md`.
 **First install needs a WoW client restart** (new addon folders are discovered only at launch). Not yet verified in game.
 
+### Price history and analysis (Dec 20)
+History moved from `data/history/<house>.json` to SQLite (`data/prices.sqlite`, `node:sqlite`, schema v1 in `meta`):
+`hourly (house,item,t sec)` kept `HOURLY_DAYS`, `daily (house,item,day)` kept `DAILY_DAYS`, both `WITHOUT ROWID`. The JSON
+file is imported once at start and renamed `.migrated` (migrated rows have null median/listings, daily `samples = 0`).
+DB stores seconds, the API returns milliseconds. Analysis is pure in `shared/analysis.ts`; thresholds: typical = median
+of the last 30 daily p10 (>= 7), cheap = rank <= 25 % and <= 0.9 x typical, expensive = rank >= 75 % and >= 1.1 x typical,
+weekday profile ready at 2 samples per weekday, hour profile at 7 days, opportunity = profitNow - typical >= max(1 g, 20 %).
+Endpoints: `GET /api/item/:id/history?house&range=24h|7d|30d|1y`, `GET /api/item/:id/analysis?house`,
+`POST /api/recipe/:spellId/timing?house` and `POST /api/market?house` with body `{ basis, cut, vendor, knownRecipes? }`
+(the browser's settings, so "now" and "typical" use the same `shared/profit.ts` math). A plain click on any `ItemName`
+opens the Item page (`page: "item"`, `itemPage` in the store, "Back" via `previousPage`); Cmd/Ctrl/Shift-click keeps Wowhead.
+Design: `docs/superpowers/specs/2026-12-20-price-history-analysis-design.md`; plan: `docs/superpowers/plans/2026-12-20-price-history-analysis.md`.
+
 ### Item tooltips (Nov 23)
 Hovering an item name shows a tooltip built from client data (`data/item-details.json`, served per item by
 `GET /api/item/:id`) plus the current house's AH stats and recipe cross-references. Wowhead is blocked in Turkey, so
@@ -162,6 +181,8 @@ SpellDuration; ~12 MB, cached in `data/cache/<build>/`). Spell templates with to
 7. Verify `data/vendor-reagents.json` against Forever vendors (all 37 IDs exist in the build's items). Check the AH cut.
 8. ~~`git init` + first commit.~~ Done Nov 30 (repo initialised with the existing .gitignore).
 9. Nice to have: code-split the bundle (~890 kB), show a "price age" warning, export the shopping list.
+11. ~~Price history + analysis.~~ Built Dec 20 (SQLite, Item page, Market page). Open: verify hour/weekday patterns against
+    real data after 7 and 14 days of hourly snapshots; check the migrated 30 daily points look right on the Item page.
 10. ~~In-game addon.~~ Built Nov 30 as a CraftProfit price source (see "In-game addon"). Open: verify in game
     (restart client, `/fc`, open Alchemy, compare one reagent price with the Prices page at basis p10).
 
