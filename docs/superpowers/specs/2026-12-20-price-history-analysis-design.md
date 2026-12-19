@@ -49,8 +49,20 @@ Alper chose SQLite for storage and wants hour-of-day patterns, which the JSON fi
   `@types/node` 26 has its types. No native module to build; the file is `data/prices.sqlite` (WAL mode).
 - Volume: ~7,600 items × 24 × 30 days ≈ 5.5 M hourly rows (~200 MB with indexes); daily rows ≈ 7,600 × 365 ≈ 2.8 M
   per year (~80 MB). Retention: `HOURLY_DAYS` (default 30) and `HISTORY_DAYS` (default raised from 30 to 400).
-- Money stays integer copper. Times are stored as unix seconds UTC; hour-of-day is bucketed in UTC on the server and
-  relabelled to the browser's local time in the UI.
+- Money stays integer copper. The database stores unix **seconds** UTC; the existing JSON history and the current
+  `HistoryPoint.t` are **milliseconds**, so migration divides by 1000 and the API multiplies back (the UI keeps `new
+  Date(p.t)`). Daily points keep their noon-UTC anchor so the market value ages days exactly as before. Hour-of-day is
+  bucketed in UTC on the server and relabelled to the browser's local time in the UI.
+- Migrated rows have no `median` or `listings` (the JSON kept `[min, p10, qty]`): those columns are nullable and
+  `HistoryPoint.median` / `listings` become `number | null`; charts skip nulls rather than drawing zeros.
+- Retention uses two **new** variables, `HOURLY_DAYS` (default 30) and `DAILY_DAYS` (default 400). The old
+  `HISTORY_DAYS` is ignored (one startup log line says so), because a stale `HISTORY_DAYS=30` in `.env` would otherwise
+  silently prune the daily history the 1y range depends on. `package.json` `engines.node` becomes `>=22.13`.
+- **Profit "now" and "typical" use the same inputs.** The user's price basis, vendor price edits and known recipes live
+  only in the browser (zustand). So the analysis endpoints are `POST`s whose body carries `{ basis, cut, vendor:
+  Record<itemId, copper>, knownRecipes?: number[] }`, and the server computes both "now" and the history series with
+  `shared/profit.ts`, the same function the Crafting page uses. The Crafting page's "vs typical" column reads the
+  Market response, so the two never disagree.
 - Reads that touch all items (`/api/prices` market value and trend) must stay fast: one grouped query per snapshot,
   cached until the next write.
 - Tests: SQLite in `:memory:`; analysis functions pure over arrays; no browser automation available, so UI is checked by
@@ -110,8 +122,10 @@ All functions take arrays of points and return plain objects; the server fills t
   (p10 × productCount × (1 − cut)) and profit; `pricesAt` is a lookup the server builds from hourly (7d) or daily
   (30d) rows of all the recipe's items in one query. Missing price in a bucket → that bucket is null.
 - `recipeTiming(series)`: now vs typical for cost, product and profit (typical = 30-day median of the daily series);
-  best buy window = weekday and UTC hour with the lowest mean cost; best sell window = highest mean product value;
-  each window carries `ready` per the rules above.
+  best buy window = the weekday with the lowest mean cost (from the daily series) **and, separately,** the 3 adjacent
+  UTC hours with the lowest mean cost (from the hourly series); best sell window likewise for product value. The two
+  marginals are combined into one label ("Tue · 03:00–05:00"); a joint weekday × hour grid is **not** used (≈ 4
+  samples per cell over 30 days is noise). Each half carries its own `ready` flag per the rules above.
 - `opportunities(recipes, timing)`: recipes with `profitNow − profitTypical ≥ max(1 g, 20 % of typical)`, sorted by the
   difference; materials with verdict cheap used by ≥ 1 recipe (known recipes first when a character is set); products
   with verdict expensive.
@@ -121,16 +135,20 @@ All functions take arrays of points and return plain objects; the server fills t
 - `GET /api/item/:id/history?house=111&range=24h|7d|30d|1y` → `{ points: HistoryPoint[] }` (hourly for 24h/7d, daily
   for 30d/1y; `HistoryPoint` gains `median` and `listings`).
 - `GET /api/item/:id/analysis?house=111` → `{ now, typical, verdict, rank, weekday, hour, turnover, learning }`.
-- `GET /api/recipe/:spellId/timing?house=111&cut=5` → recipe timing plus the 30-day daily profit series.
-- `GET /api/market?house=111&cut=5` → opportunities (all three lists) plus the timing table rows for every recipe with
-  a price; cached per snapshot; computed for the whole recipe set in one pass (≈ 2,500 recipes × 30 days: under a second).
+- `POST /api/recipe/:spellId/timing?house=111` body `{ basis, cut, vendor, knownRecipes? }` → recipe timing plus
+  the 30-day daily profit series.
+- `POST /api/market?house=111` same body → opportunities (all three lists), the timing table rows, and per recipe
+  `{ profitNow, profitTypical }` for the Crafting column; cached per `(house, latest t, body hash)`; computed for the
+  whole recipe set in one pass (≈ 2,500 recipes × 30 days: under a second).
 - `/api/prices` and `/api/history` keep their shapes (the latter now served from SQLite); the old history dialog is
   removed from the Prices page in favour of the Item page.
 
 ### UI
 
-- **Item page** (`page: "item"`, `itemPage: number | null` in the store; `ItemName` click sets both; the browser Back
-  behaviour is a "← Back" button that returns to the previous page, remembered in the store). Layout, top to bottom:
+- **Item page** (`page: "item"`, `itemPage: number | null` in the store; a plain click on any `ItemName` opens it;
+  **Cmd/Ctrl-click or Shift-click still opens Wowhead** in a new tab, and the Wowhead link stays in the tooltip footer and
+  the Item page header. A "← Back" button returns to the previous page, remembered in the store. If the store holds
+  `page: "item"` with no `itemPage` after a reload, the app shows the Crafting page.) Layout, top to bottom:
   header (icon 56 px, name in quality colour, class · subclass · slot, Wowhead link); a row of stat tiles: Lowest, 10th
   pct, Median, Typical (30d), Verdict badge (cheap green / normal / expensive orange), Listings · units, Gone per day;
   the chart: Recharts `ComposedChart`, lines p10 and min, bars quantity on a second axis, range toggles 24h / 7d / 30d /
@@ -162,3 +180,13 @@ All functions take arrays of points and return plain objects; the server fills t
 - Chart colours and the sparkline implementation (Recharts `LineChart` without axes is fine).
 - Loading and empty states copy, following the existing "—" / "Not enough snapshots yet" conventions.
 - How the Back button remembers the previous page (one field in the store is enough).
+
+## Reviewer round (2026-12-20)
+
+A fresh reviewer read this document against the code. Settled here: analysis endpoints are POSTs carrying the browser's
+basis, vendor prices and known recipes, and the server computes "now" with `shared/profit.ts` (so the Crafting table
+and the Market page agree); seconds in the database, milliseconds on the API; nullable `median`/`listings` for migrated
+rows; new `HOURLY_DAYS` / `DAILY_DAYS` variables instead of reusing `HISTORY_DAYS`; buy/sell windows from two marginals,
+not a joint grid; `engines.node >= 22.13`. Builder notes it raised and may decide alone: several snapshots in one hour
+(manual refreshes) are all kept as hourly rows; `fetch-once.ts` writes to the database too; `tests/prices.test.ts` and
+`tests/make-demo-data.ts` move off `history.ts`.
