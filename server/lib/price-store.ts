@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { ItemStats } from "../../shared/types.ts";
+import type { HistoryPoint, HistoryRange, ItemStats, PriceEntry } from "../../shared/types.ts";
 
 /**
  * Writes to the price database: one transaction per snapshot that inserts the
@@ -94,4 +94,125 @@ export function recordSnapshot(db: DatabaseSync, house: number, tSec: number, it
     db.prepare("DELETE FROM daily WHERE house = ? AND day < ?").run(house, dayOf(tSec - retention.dailyDays * DAY));
   });
   invalidateCaches();
+}
+
+// ---------------------------------------------------------------------------
+// Reads
+
+const noonOf = (day: string) => Date.parse(`${day}T12:00:00Z`) / 1000;
+
+/** Unix seconds of the newest snapshot recorded for a house, or null. */
+export function latestSnapshotT(db: DatabaseSync, house: number): number | null {
+  const row = db.prepare("SELECT MAX(t) AS t FROM hourly WHERE house = ?").get(house) as { t: number | null } | undefined;
+  return row?.t ?? null;
+}
+
+/** Market value per item: 0.85^age-weighted average of the daily p10 over the last 14 days. */
+function marketValues(db: DatabaseSync, house: number, nowSec: number): Map<number, number> {
+  const rows = db
+    .prepare("SELECT item, day, p10 FROM daily WHERE house = ? AND day >= ?")
+    .all(house, dayOf(nowSec - 15 * DAY)) as unknown as { item: number; day: string; p10: number }[];
+  const acc = new Map<number, { sum: number; weights: number }>();
+  for (const r of rows) {
+    const age = Math.floor((nowSec - noonOf(r.day)) / DAY);
+    if (age > 14) continue;
+    const w = 0.85 ** Math.max(age, 0);
+    const a = acc.get(r.item) ?? { sum: 0, weights: 0 };
+    a.sum += r.p10 * w;
+    a.weights += w;
+    acc.set(r.item, a);
+  }
+  const out = new Map<number, number>();
+  for (const [item, a] of acc) if (a.weights) out.set(item, Math.round(a.sum / a.weights));
+  return out;
+}
+
+/** p10 per item at the snapshot closest to 24 h ago that is at least 18 h old. */
+function dayOldP10(db: DatabaseSync, house: number, nowSec: number): Map<number, number> {
+  const ref = db
+    .prepare("SELECT t FROM hourly WHERE house = ? AND t <= ? ORDER BY ABS(t - ?) LIMIT 1")
+    .get(house, nowSec - 18 * 3600, nowSec - DAY) as { t: number } | undefined;
+  if (!ref) return new Map();
+  const rows = db.prepare("SELECT item, p10 FROM hourly WHERE house = ? AND t = ?").all(house, ref.t) as unknown as { item: number; p10: number }[];
+  return new Map(rows.map((r) => [r.item, r.p10]));
+}
+
+interface MarketCacheEntry {
+  latestT: number;
+  market: Map<number, number>;
+  old: Map<number, number>;
+  /** Output per stats object: the store passes the same snapshot object until the next refresh */
+  outputs: WeakMap<Record<string, ItemStats>, Record<string, PriceEntry>>;
+}
+const marketCache = new Map<number, MarketCacheEntry>();
+onInvalidate(() => marketCache.clear());
+
+/** Current stats plus market value and 24 h trend. The queries run once per house and snapshot; the result is reused for the same stats object. */
+export function withMarket(db: DatabaseSync, house: number, stats: Record<string, ItemStats>, nowSec: number): Record<string, PriceEntry> {
+  const latestT = latestSnapshotT(db, house) ?? 0;
+  let entry = marketCache.get(house);
+  if (!entry || entry.latestT !== latestT) {
+    entry = { latestT, market: marketValues(db, house, nowSec), old: dayOldP10(db, house, nowSec), outputs: new WeakMap() };
+    marketCache.set(house, entry);
+  }
+  const cached = entry.outputs.get(stats);
+  if (cached) return cached;
+  const out: Record<string, PriceEntry> = {};
+  for (const [id, s] of Object.entries(stats)) {
+    const item = Number(id);
+    const prev = entry.old.get(item);
+    out[id] = { ...s, market: entry.market.get(item) ?? null, trend: prev ? ((s.p10 - prev) / prev) * 100 : null };
+  }
+  entry.outputs.set(stats, out);
+  return out;
+}
+
+interface HourlyPointRow {
+  t: number;
+  min: number;
+  p10: number;
+  median: number | null;
+  qty: number;
+  listings: number | null;
+}
+interface DailyPointRow {
+  day: string;
+  min: number;
+  p10: number;
+  median: number | null;
+  qty: number;
+}
+
+function hourlyPoints(db: DatabaseSync, house: number, item: number, fromSec: number): HistoryPoint[] {
+  const rows = db
+    .prepare("SELECT t, min, p10, median, qty, listings FROM hourly WHERE house = ? AND item = ? AND t >= ? ORDER BY t")
+    .all(house, item, fromSec) as unknown as HourlyPointRow[];
+  return rows.map((r) => ({ t: r.t * 1000, min: r.min, p10: r.p10, median: r.median, quantity: r.qty, listings: r.listings }));
+}
+
+function dailyPoints(db: DatabaseSync, house: number, item: number, fromDay: string): HistoryPoint[] {
+  const rows = db
+    .prepare("SELECT day, min, p10, median, qty FROM daily WHERE house = ? AND item = ? AND day >= ? ORDER BY day")
+    .all(house, item, fromDay) as unknown as DailyPointRow[];
+  return rows.map((r) => ({ t: noonOf(r.day) * 1000, min: r.min, p10: r.p10, median: r.median, quantity: r.qty, listings: null }));
+}
+
+const RANGE_DAYS: Record<HistoryRange, number> = { "24h": 1, "7d": 7, "30d": 30, "1y": 365 };
+
+/** Points for the Item page chart: hourly for 24h/7d, daily for 30d/1y. */
+export function itemPoints(db: DatabaseSync, house: number, item: number, range: HistoryRange, nowSec: number): HistoryPoint[] {
+  const from = nowSec - RANGE_DAYS[range] * DAY;
+  return range === "24h" || range === "7d" ? hourlyPoints(db, house, item, from) : dailyPoints(db, house, item, dayOf(from));
+}
+
+/** The old /api/history shape: hourly points of the last 72 h and every daily point. */
+export function legacyHistory(db: DatabaseSync, house: number, item: number, nowSec: number): { hourly: HistoryPoint[]; daily: HistoryPoint[] } {
+  return { hourly: hourlyPoints(db, house, item, nowSec - 3 * DAY), daily: dailyPoints(db, house, item, "0000-00-00") };
+}
+
+export function dbStats(db: DatabaseSync): { hourlyRows: number; dailyRows: number; bytes: number } {
+  const count = (table: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+  const pages = (db.prepare("PRAGMA page_count").get() as { page_count: number }).page_count;
+  const pageSize = (db.prepare("PRAGMA page_size").get() as { page_size: number }).page_size;
+  return { hourlyRows: count("hourly"), dailyRows: count("daily"), bytes: pages * pageSize };
 }

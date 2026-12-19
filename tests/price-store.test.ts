@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { openDb } from "../server/lib/db.ts";
-import { recordSnapshot, type Retention } from "../server/lib/price-store.ts";
+import { dbStats, itemPoints, legacyHistory, recordSnapshot, withMarket, type Retention } from "../server/lib/price-store.ts";
 import type { ItemStats } from "../shared/types.ts";
 
 const H = 3600;
@@ -46,5 +46,54 @@ describe("recordSnapshot", () => {
       { house: 1, p10: 100 },
       { house: 2, p10: 300 },
     ]);
+  });
+});
+
+describe("reads", () => {
+  function seeded() {
+    const db = openDb(":memory:");
+    recordSnapshot(db, 1, T0 - 26 * H, s(100), R);
+    recordSnapshot(db, 1, T0 - 24 * H, s(100), R);
+    recordSnapshot(db, 1, T0 - 2 * H, s(140), R);
+    recordSnapshot(db, 1, T0, s(150), R);
+    return db;
+  }
+  it("computes trend vs ~24h ago and a recency-weighted market value", () => {
+    const db = seeded();
+    const e = withMarket(db, 1, s(150), T0)["2589"];
+    expect(e.trend).toBeCloseTo(50, 5);
+    expect(e.market).toBeGreaterThan(100);
+    expect(e.market).toBeLessThan(150);
+    expect(withMarket(db, 1, { "404": s(10)["2589"] }, T0)["404"]).toMatchObject({ market: null, trend: null });
+  });
+  it("caches per latest snapshot and stats object, and invalidates on write", () => {
+    const db = seeded();
+    const stats = s(150);
+    const a = withMarket(db, 1, stats, T0);
+    expect(withMarket(db, 1, stats, T0)).toBe(a);
+    expect(withMarket(db, 1, s(150), T0)).toEqual(a);
+    recordSnapshot(db, 1, T0 + H, s(160), R);
+    expect(withMarket(db, 1, stats, T0 + H)).not.toBe(a);
+  });
+  it("returns points per range in milliseconds", () => {
+    const db = seeded();
+    expect(itemPoints(db, 1, 2589, "24h", T0)).toHaveLength(3);
+    expect(itemPoints(db, 1, 2589, "7d", T0)).toHaveLength(4);
+    const daily = itemPoints(db, 1, 2589, "30d", T0);
+    expect(daily.map((p) => p.t)).toEqual([Date.parse("2026-11-21T12:00:00Z"), Date.parse("2026-11-22T12:00:00Z")]);
+    expect(daily[1]).toEqual({ t: Date.parse("2026-11-22T12:00:00Z"), min: 135, p10: 145, median: 155, quantity: 100, listings: null });
+    expect(itemPoints(db, 1, 404, "1y", T0)).toEqual([]);
+  });
+  it("serves the legacy history shape", () => {
+    const db = seeded();
+    const h = legacyHistory(db, 1, 2589, T0);
+    expect(h.hourly[3]).toEqual({ t: T0 * 1000, min: 145, p10: 150, median: 160, quantity: 100, listings: 5 });
+    expect(h.daily).toHaveLength(2);
+    expect(legacyHistory(db, 1, 404, T0)).toEqual({ hourly: [], daily: [] });
+  });
+  it("reports row counts and size", () => {
+    const st = dbStats(seeded());
+    expect(st).toMatchObject({ hourlyRows: 4, dailyRows: 2 });
+    expect(st.bytes).toBeGreaterThan(0);
   });
 });

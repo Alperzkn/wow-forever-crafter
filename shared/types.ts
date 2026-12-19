@@ -123,10 +123,27 @@ export interface PricesResponse {
 }
 
 export interface HistoryPoint {
+  /** Milliseconds since the epoch (daily points: noon UTC of the day) */
   t: number;
   min: Copper;
   p10: Copper;
+  /** null for points migrated from the old JSON history, and for daily points without one */
+  median: Copper | null;
   quantity: number;
+  /** null for daily points and migrated hourly points */
+  listings: number | null;
+}
+
+export type HistoryRange = "24h" | "7d" | "30d" | "1y";
+export const HISTORY_RANGES: readonly HistoryRange[] = ["24h", "7d", "30d", "1y"];
+
+/** Size and retention of the SQLite price history. */
+export interface DbStatus {
+  hourlyRows: number;
+  dailyRows: number;
+  bytes: number;
+  hourlyDays: number;
+  dailyDays: number;
 }
 
 export interface HistoryResponse {
@@ -162,6 +179,7 @@ export interface StatusResponse {
   importLog: string[];
   tracked: TrackedHouseStatus[];
   addon: AddonStatus;
+  db: DbStatus;
 }
 
 export interface CharacterProfession {
