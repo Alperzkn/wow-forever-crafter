@@ -14,6 +14,7 @@ import { ShoppingPage } from "@/pages/shopping";
 import { CharacterPage } from "@/pages/character";
 import { SettingsPage } from "@/pages/settings";
 import { ItemPage } from "@/pages/item";
+import { MarketPage } from "@/pages/market";
 
 const NAV: { page: Page; label: string; icon: typeof Hammer }[] = [
   { page: "crafting", label: "Crafting", icon: Hammer },
@@ -117,7 +118,7 @@ export default function App() {
         {(page === "crafting" || (page === "item" && !showItem)) && <CraftingPage />}
         {showItem && <ItemPage />}
         {page === "prices" && <PricesPage />}
-        {page === "market" && <CraftingPage /> /* Task 13 replaces this with the Market page */}
+        {page === "market" && <MarketPage />}
         {page === "shopping" && <ShoppingPage />}
         {page === "character" && <CharacterPage />}
         {page === "settings" && <SettingsPage />}
