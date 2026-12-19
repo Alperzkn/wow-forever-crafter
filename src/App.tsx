@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Coins, Hammer, Moon, RefreshCw, ScrollText, Settings, ShoppingCart, Sun, User } from "lucide-react";
+import { Coins, Hammer, Moon, RefreshCw, ScrollText, Settings, ShoppingCart, Sun, TrendingUp, User } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -13,10 +13,12 @@ import { PricesPage } from "@/pages/prices";
 import { ShoppingPage } from "@/pages/shopping";
 import { CharacterPage } from "@/pages/character";
 import { SettingsPage } from "@/pages/settings";
+import { ItemPage } from "@/pages/item";
 
 const NAV: { page: Page; label: string; icon: typeof Hammer }[] = [
   { page: "crafting", label: "Crafting", icon: Hammer },
   { page: "prices", label: "Prices", icon: Coins },
+  { page: "market", label: "Market", icon: TrendingUp },
   { page: "shopping", label: "Shopping list", icon: ShoppingCart },
   { page: "character", label: "Character", icon: User },
   { page: "settings", label: "Settings", icon: Settings },
@@ -79,7 +81,9 @@ function HouseSwitcher() {
 }
 
 export default function App() {
-  const { page, setPage, theme, toggleTheme } = useSettings();
+  const { page, itemPage, setPage, theme, toggleTheme } = useSettings();
+  // A reload on the Item page with no item (or a stale persisted state) falls back to Crafting
+  const showItem = page === "item" && itemPage != null;
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
@@ -110,8 +114,10 @@ export default function App() {
         </div>
       </header>
       <main className="mx-auto max-w-7xl px-4 py-6">
-        {page === "crafting" && <CraftingPage />}
+        {(page === "crafting" || (page === "item" && !showItem)) && <CraftingPage />}
+        {showItem && <ItemPage />}
         {page === "prices" && <PricesPage />}
+        {page === "market" && <CraftingPage /> /* Task 13 replaces this with the Market page */}
         {page === "shopping" && <ShoppingPage />}
         {page === "character" && <CharacterPage />}
         {page === "settings" && <SettingsPage />}

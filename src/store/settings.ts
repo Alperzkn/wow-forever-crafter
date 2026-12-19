@@ -3,7 +3,7 @@ import { persist } from "zustand/middleware";
 import type { PriceBasis } from "@shared/profit.ts";
 import type { CharacterProfession } from "@shared/types.ts";
 
-export type Page = "crafting" | "prices" | "shopping" | "character" | "settings";
+export type Page = "crafting" | "prices" | "market" | "shopping" | "character" | "settings" | "item";
 export type SortKey = "profit" | "margin" | "cost" | "sell" | "name" | "skill" | "listings";
 
 export interface CraftingFilters {
@@ -28,8 +28,18 @@ export interface ShoppingEntry {
   times: number;
 }
 
+export interface MarketFilters {
+  profession: number | "all";
+  onlyKnown: boolean;
+}
+
 interface SettingsState {
   page: Page;
+  /** Item shown on the Item page */
+  itemPage: number | null;
+  /** Where "Back" on the Item page returns to */
+  previousPage: Page;
+  market: MarketFilters;
   theme: "dark" | "light";
   houseId: number | null;
   basis: PriceBasis;
@@ -45,6 +55,9 @@ interface SettingsState {
   shopping: ShoppingEntry[];
 
   setPage: (p: Page) => void;
+  openItem: (id: number) => void;
+  goBack: () => void;
+  setMarket: (patch: Partial<MarketFilters>) => void;
   toggleTheme: () => void;
   setHouse: (id: number | null) => void;
   setBasis: (b: PriceBasis) => void;
@@ -68,6 +81,9 @@ export const useSettings = create<SettingsState>()(
   persist(
     (set) => ({
       page: "crafting",
+      itemPage: null,
+      previousPage: "crafting",
+      market: { profession: "all", onlyKnown: false },
       theme: "dark",
       houseId: null,
       basis: "p10",
@@ -89,6 +105,9 @@ export const useSettings = create<SettingsState>()(
       shopping: [],
 
       setPage: (page) => set({ page }),
+      openItem: (itemPage) => set((s) => ({ page: "item", itemPage, previousPage: s.page === "item" ? s.previousPage : s.page })),
+      goBack: () => set((s) => ({ page: s.previousPage })),
+      setMarket: (patch) => set((s) => ({ market: { ...s.market, ...patch } })),
       toggleTheme: () => set((s) => ({ theme: s.theme === "dark" ? "light" : "dark" })),
       setHouse: (houseId) => set({ houseId }),
       setBasis: (basis) => set({ basis }),
@@ -134,8 +153,9 @@ export const useSettings = create<SettingsState>()(
     }),
     {
       name: "wow-forever-crafter",
-      version: 2,
+      version: 3,
       // v2 (Dec 2026): the Prices page shows every traded item by default; the reagents-only filter is opt-in.
+      // v3 (Dec 2026): Item and Market pages; new fields take their defaults from the merge.
       migrate: (persisted, version) => {
         const state = (persisted ?? {}) as Record<string, unknown>;
         return version < 2 ? { ...state, pricesReagentsOnly: false } : state;

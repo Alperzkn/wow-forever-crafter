@@ -5,7 +5,6 @@ import type {
   AnalysisRequest,
   CharacterProfessionsResponse,
   HistoryRange,
-  HistoryResponse,
   HouseInfo,
   ItemAnalysis,
   ItemDetails,
@@ -53,7 +52,6 @@ export const api = {
   setTracked: (houseIds: number[]) => request<{ tracked: number[] }>("/api/tracked", { method: "PUT", body: JSON.stringify({ houseIds }) }),
   refresh: (house?: number) => request<unknown>(`/api/refresh${house ? `?house=${house}` : ""}`, { method: "POST" }),
   prices: (house: number) => request<PricesResponse>(`/api/prices?house=${house}`),
-  history: (house: number, item: number) => request<HistoryResponse>(`/api/history?house=${house}&item=${item}`),
   itemHistory: (house: number, item: number, range: HistoryRange) => request<ItemHistoryResponse>(`/api/item/${item}/history?house=${house}&range=${range}`),
   itemAnalysis: (house: number, item: number) => request<ItemAnalysis>(`/api/item/${item}/analysis?house=${house}`),
   recipeTiming: (house: number, spellId: number, body: AnalysisRequest) =>
@@ -135,15 +133,6 @@ export function usePrices() {
     queryFn: () => api.prices(houseId!),
     enabled: houseId != null,
     refetchInterval: 5 * 60_000,
-  });
-}
-
-export function useHistory(itemId: number | null) {
-  const houseId = useSettings((s) => s.houseId);
-  return useQuery({
-    queryKey: ["history", houseId, itemId],
-    queryFn: () => api.history(houseId!, itemId!),
-    enabled: houseId != null && itemId != null,
   });
 }
 

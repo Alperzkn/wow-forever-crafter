@@ -1,20 +1,15 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Search, TrendingDown, TrendingUp } from "lucide-react";
-import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip as ChartTooltip, XAxis, YAxis } from "recharts";
-import { formatMoney } from "@shared/money.ts";
-import type { HistoryPoint, PriceEntry } from "@shared/types.ts";
+import type { PriceEntry } from "@shared/types.ts";
 import { Card, CardContent } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Skeleton } from "@/components/ui/skeleton";
 import { ItemName } from "@/components/item-name";
 import { Money } from "@/components/money";
 import { SetupGuard } from "@/components/setup-guard";
-import { useHistory, useItems, usePrices, useRecipeIndex } from "@/lib/api";
+import { useItems, usePrices, useRecipeIndex } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { useSettings } from "@/store/settings";
 
@@ -33,84 +28,11 @@ export function Trend({ value }: { value: number | null }) {
   );
 }
 
-function HistoryChart({ points, hourly }: { points: HistoryPoint[]; hourly: boolean }) {
-  if (points.length < 2) {
-    return <p className="text-muted-foreground py-12 text-center text-sm">Not enough snapshots yet. History builds up with every refresh.</p>;
-  }
-  const data = points.map((p) => ({ ...p, label: new Date(p.t).toLocaleString(undefined, hourly ? { day: "2-digit", hour: "2-digit", minute: "2-digit" } : { month: "short", day: "numeric" }) }));
-  return (
-    <div className="h-64 w-full">
-      <ResponsiveContainer>
-        <LineChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: 8 }}>
-          <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-          <XAxis dataKey="label" tick={{ fontSize: 11, fill: "var(--muted-foreground)" }} minTickGap={24} />
-          <YAxis tickFormatter={(v: number) => formatMoney(v)} tick={{ fontSize: 11, fill: "var(--muted-foreground)" }} width={84} />
-          <ChartTooltip
-            contentStyle={{ background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 8, fontSize: 12 }}
-            formatter={(v, name) => [name === "Quantity" ? Number(v).toLocaleString("en-US") : formatMoney(Number(v)), name]}
-          />
-          <Line type="monotone" dataKey="p10" name="10th percentile" stroke="var(--color-gold)" strokeWidth={2} dot={false} />
-          <Line type="monotone" dataKey="min" name="Lowest" stroke="var(--muted-foreground)" strokeWidth={1.5} dot={false} strokeDasharray="4 3" />
-        </LineChart>
-      </ResponsiveContainer>
-    </div>
-  );
-}
-
-export function ItemHistoryDialog({ itemId, onClose }: { itemId: number | null; onClose: () => void }) {
-  const { map: items } = useItems();
-  const prices = usePrices();
-  const history = useHistory(itemId);
-  const entry: PriceEntry | undefined = itemId != null ? prices.data?.items[itemId] : undefined;
-  const item = itemId != null ? items.get(itemId) : undefined;
-  return (
-    <Dialog open={itemId != null} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-3xl">
-        <DialogHeader>
-          <DialogTitle>{itemId != null && <ItemName id={itemId} item={item} />}</DialogTitle>
-          <DialogDescription>Price history on {prices.data?.houseName}</DialogDescription>
-        </DialogHeader>
-        <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-5">
-          {[
-            ["Lowest", <Money value={entry?.min} />],
-            ["10th pct", <Money value={entry?.p10} />],
-            ["Market", <Money value={entry?.market} />],
-            ["Vendor sells for", <Money value={item?.sellPrice || null} />],
-            ["On AH", entry ? `${entry.quantity.toLocaleString("en-US")} (${entry.listings})` : "—"],
-          ].map(([label, value], i) => (
-            <div key={i} className="bg-muted/40 rounded-md p-2">
-              <div className="text-muted-foreground text-xs">{label}</div>
-              <div className="font-medium">{value}</div>
-            </div>
-          ))}
-        </div>
-        {history.isLoading ? (
-          <Skeleton className="h-64" />
-        ) : (
-          <Tabs defaultValue="hourly">
-            <TabsList>
-              <TabsTrigger value="hourly">Last 72 h</TabsTrigger>
-              <TabsTrigger value="daily">Daily</TabsTrigger>
-            </TabsList>
-            <TabsContent value="hourly">
-              <HistoryChart points={history.data?.hourly ?? []} hourly />
-            </TabsContent>
-            <TabsContent value="daily">
-              <HistoryChart points={history.data?.daily ?? []} hourly={false} />
-            </TabsContent>
-          </Tabs>
-        )}
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 function PricesTable() {
   const prices = usePrices();
   const { map: items } = useItems();
   const { reagentIds } = useRecipeIndex();
-  const { pricesSearch, setPricesSearch, pricesReagentsOnly, setPricesReagentsOnly } = useSettings();
-  const [selected, setSelected] = useState<number | null>(null);
+  const { pricesSearch, setPricesSearch, pricesReagentsOnly, setPricesReagentsOnly, openItem } = useSettings();
 
   const rows = useMemo(() => {
     const q = pricesSearch.trim().toLowerCase();
@@ -157,7 +79,7 @@ function PricesTable() {
             </TableHeader>
             <TableBody>
               {rows.slice(0, LIMIT).map(({ id, e }) => (
-                <TableRow key={id} className="cursor-pointer" onClick={() => setSelected(id)}>
+                <TableRow key={id} className="cursor-pointer" onClick={() => openItem(id)}>
                   <TableCell>
                     <ItemName id={id} item={items.get(id)} />
                   </TableCell>
@@ -191,7 +113,6 @@ function PricesTable() {
           </Table>
         </CardContent>
       </Card>
-      <ItemHistoryDialog itemId={selected} onClose={() => setSelected(null)} />
     </div>
   );
 }
@@ -201,7 +122,7 @@ export function PricesPage() {
     <div className="space-y-4">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Auction house prices</h1>
-        <p className="text-muted-foreground text-sm">Current buyouts per unit. Click an item for its price history.</p>
+        <p className="text-muted-foreground text-sm">Current buyouts per unit. Click an item for its history and analysis.</p>
       </div>
       <SetupGuard>
         <PricesTable />
