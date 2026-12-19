@@ -1,6 +1,9 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { openDb } from "../server/lib/db.ts";
-import { dbStats, itemPoints, legacyHistory, recordSnapshot, withMarket, type Retention } from "../server/lib/price-store.ts";
+import { dbStats, itemPoints, legacyHistory, migrateJsonHistory, recordSnapshot, withMarket, type Retention } from "../server/lib/price-store.ts";
 import type { ItemStats } from "../shared/types.ts";
 
 const H = 3600;
@@ -95,5 +98,42 @@ describe("reads", () => {
     const st = dbStats(seeded());
     expect(st).toMatchObject({ hourlyRows: 4, dailyRows: 2 });
     expect(st.bytes).toBeGreaterThan(0);
+  });
+});
+
+describe("migrateJsonHistory", () => {
+  const legacy = {
+    houseId: 1,
+    hourly: [
+      { t: (T0 - H) * 1000, items: { "2589": [95, 100, 50] } },
+      { t: T0 * 1000, items: { "2589": [105, 110, 40], "765": [10, 12, 7] } },
+    ],
+    daily: [{ day: "2026-11-21", t: Date.parse("2026-11-21T12:00:00Z"), items: { "2589": [90, 98, 45] } }],
+  };
+  const tmpFile = () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fc-migrate-"));
+    const file = path.join(dir, "1.json");
+    fs.writeFileSync(file, JSON.stringify(legacy));
+    return file;
+  };
+  it("inserts hourly and daily points, marks them, and renames the file", () => {
+    const db = openDb(":memory:");
+    const file = tmpFile();
+    expect(migrateJsonHistory(db, 1, file)).toEqual({ hourly: 3, daily: 1 });
+    expect(rows(db, "SELECT t, min, p10, median, qty, listings FROM hourly WHERE item=2589 ORDER BY t")).toEqual([
+      { t: T0 - H, min: 95, p10: 100, median: null, qty: 50, listings: null },
+      { t: T0, min: 105, p10: 110, median: null, qty: 40, listings: null },
+    ]);
+    expect(rows(db, "SELECT day, p10, samples FROM daily")).toEqual([{ day: "2026-11-21", p10: 98, samples: 0 }]);
+    expect(fs.existsSync(file)).toBe(false);
+    expect(fs.existsSync(`${file}.migrated`)).toBe(true);
+  });
+  it("does nothing when the house already has rows or the file is missing", () => {
+    const db = openDb(":memory:");
+    recordSnapshot(db, 1, T0, s(100), R);
+    const file = tmpFile();
+    expect(migrateJsonHistory(db, 1, file)).toBeNull();
+    expect(fs.existsSync(file)).toBe(true);
+    expect(migrateJsonHistory(db, 1, path.join(path.dirname(file), "nope.json"))).toBeNull();
   });
 });

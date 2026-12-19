@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import type { HistoryPoint, HistoryRange, ItemStats, PriceEntry } from "../../shared/types.ts";
 
@@ -94,6 +95,52 @@ export function recordSnapshot(db: DatabaseSync, house: number, tSec: number, it
     db.prepare("DELETE FROM daily WHERE house = ? AND day < ?").run(house, dayOf(tSec - retention.dailyDays * DAY));
   });
   invalidateCaches();
+}
+
+// ---------------------------------------------------------------------------
+// One-time migration of the old JSON history (server/lib/history.ts format)
+
+type Triple = [number, number, number]; // [min, p10, quantity]
+interface LegacyPoint {
+  t: number; // milliseconds
+  items: Record<string, Triple>;
+}
+interface LegacyHistory {
+  hourly?: LegacyPoint[];
+  daily?: (LegacyPoint & { day: string })[];
+}
+
+/**
+ * Import data/history/<house>.json into the database once, then rename it to .migrated.
+ * Returns null (and leaves the file alone) when the file is missing or the house already has hourly rows.
+ * Migrated rows have no median/listings; daily rows get samples = 0 as the marker.
+ */
+export function migrateJsonHistory(db: DatabaseSync, house: number, file: string): { hourly: number; daily: number } | null {
+  if (!fs.existsSync(file)) return null;
+  const existing = db.prepare("SELECT 1 FROM hourly WHERE house = ? LIMIT 1").get(house);
+  if (existing) return null;
+  const legacy = JSON.parse(fs.readFileSync(file, "utf8")) as LegacyHistory;
+  const counts = transaction(db, () => {
+    const insertHourly = db.prepare(
+      "INSERT OR IGNORE INTO hourly (house, item, t, min, p10, median, qty, listings) VALUES (?, ?, ?, ?, ?, NULL, ?, NULL)",
+    );
+    const insertDaily = db.prepare(
+      "INSERT OR IGNORE INTO daily (house, item, day, min, p10, median, qty, samples) VALUES (?, ?, ?, ?, ?, NULL, ?, 0)",
+    );
+    let hourly = 0;
+    let daily = 0;
+    for (const p of legacy.hourly ?? []) {
+      const t = Math.floor(p.t / 1000);
+      for (const [id, [min, p10, qty]] of Object.entries(p.items)) hourly += insertHourly.run(house, Number(id), t, min, p10, qty).changes;
+    }
+    for (const d of legacy.daily ?? []) {
+      for (const [id, [min, p10, qty]] of Object.entries(d.items)) daily += insertDaily.run(house, Number(id), d.day, min, p10, qty).changes;
+    }
+    return { hourly, daily };
+  });
+  fs.renameSync(file, `${file}.migrated`);
+  invalidateCaches();
+  return counts;
 }
 
 // ---------------------------------------------------------------------------
