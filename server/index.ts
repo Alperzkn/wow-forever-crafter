@@ -8,12 +8,12 @@ import { config, isConfigured, paths } from "./config.ts";
 import { BlizzardError } from "./lib/blizzard.ts";
 import { fetchCharacterProfessions } from "./lib/character.ts";
 import { readJson } from "./lib/files.ts";
-import { itemHistory, loadHistory } from "./lib/history.ts";
+import { dbStats, legacyHistory } from "./lib/price-store.ts";
 import { importRecipes } from "./lib/recipes-import.ts";
 import { clearItemDetailsCache, getItemDetails } from "./lib/item-details.ts";
 import { addonStatus, configureAddon, exportAddon } from "./lib/addon.ts";
 import {
-  getHistory,
+  getDb,
   getPrices,
   getTracked,
   initStore,
@@ -27,6 +27,7 @@ import {
 } from "./lib/store.ts";
 
 await initStore();
+if (config.legacyHistoryDays) console.log("[config] HISTORY_DAYS is no longer used; set HOURLY_DAYS (hourly points) and DAILY_DAYS (daily points) instead.");
 
 const app = new Hono();
 
@@ -67,6 +68,7 @@ app.get("/api/status", (c) => {
     importLog: importLog.slice(-30),
     tracked: trackedStatus(),
     addon: addonStatus(),
+    db: { ...dbStats(getDb()), hourlyDays: config.hourlyDays, dailyDays: config.dailyDays },
   };
   return c.json(body);
 });
@@ -99,12 +101,11 @@ app.get("/api/prices", (c) => {
   return c.json(getPrices(house));
 });
 
-app.get("/api/history", async (c) => {
+app.get("/api/history", (c) => {
   const house = Number(c.req.query("house"));
   const item = c.req.query("item");
   if (!house || !item) return c.json({ error: "house and item query parameters required" }, 400);
-  const h = getHistory(house) ?? (await loadHistory(house));
-  const body: HistoryResponse = { itemId: Number(item), ...itemHistory(h, item) };
+  const body: HistoryResponse = { itemId: Number(item), ...legacyHistory(getDb(), house, Number(item), Math.floor(Date.now() / 1000)) };
   return c.json(body);
 });
 

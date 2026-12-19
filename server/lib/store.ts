@@ -1,4 +1,5 @@
 import path from "node:path";
+import type { DatabaseSync } from "node:sqlite";
 import type { HouseInfo, ItemStats, PricesResponse, TrackedHouseStatus } from "../../shared/types.ts";
 import { config, isConfigured, paths } from "../config.ts";
 import { aggregateAuctions } from "./aggregate.ts";
@@ -11,7 +12,8 @@ import {
   BlizzardError,
 } from "./blizzard.ts";
 import { readJson, writeJson } from "./files.ts";
-import { addSnapshot, loadHistory, saveHistory, withMarket, type HouseHistory } from "./history.ts";
+import { openDb } from "./db.ts";
+import { migrateJsonHistory, recordSnapshot, withMarket } from "./price-store.ts";
 
 interface Snapshot {
   houseId: number;
@@ -29,7 +31,7 @@ interface PersistedState {
 
 const state: PersistedState = { houses: [], housesFetchedAt: null, tracked: [], errors: {} };
 const snapshots = new Map<number, Snapshot>();
-const histories = new Map<number, HouseHistory>();
+let db: DatabaseSync | null = null;
 let refreshing = false;
 let nextRefreshAt: number | null = null;
 let timer: NodeJS.Timeout | null = null;
@@ -44,13 +46,26 @@ export function guessFaction(name: string): HouseInfo["faction"] {
   return "Unknown";
 }
 
+/** The price history database; initStore() must have run. */
+export function getDb(): DatabaseSync {
+  if (!db) throw new Error("store not initialised");
+  return db;
+}
+
+/** Import the old JSON history of a house into SQLite, once. */
+function migrateHouse(id: number) {
+  const result = migrateJsonHistory(getDb(), id, path.join(paths.history, `${id}.json`));
+  if (result) console.log(`[history] house ${id}: migrated ${result.hourly} hourly and ${result.daily} daily points from JSON`);
+}
+
 export async function initStore() {
   const saved = await readJson<PersistedState>(paths.state);
   if (saved) Object.assign(state, saved);
+  db = openDb(paths.db);
   for (const id of state.tracked) {
     const snap = await readJson<Snapshot>(snapshotFile(id));
     if (snap) snapshots.set(id, snap);
-    histories.set(id, await loadHistory(id));
+    migrateHouse(id);
   }
 }
 
@@ -82,7 +97,7 @@ export function houseName(id: number) {
 export async function setTracked(ids: number[]) {
   state.tracked = [...new Set(ids)].filter((n) => Number.isInteger(n) && n > 0);
   for (const id of state.tracked) {
-    if (!histories.has(id)) histories.set(id, await loadHistory(id));
+    migrateHouse(id);
     if (!snapshots.has(id)) {
       const snap = await readJson<Snapshot>(snapshotFile(id));
       if (snap) snapshots.set(id, snap);
@@ -133,10 +148,7 @@ export async function refreshHouse(houseId: number): Promise<Snapshot> {
   snapshots.set(houseId, snap);
   await writeJson(snapshotFile(houseId), snap);
 
-  const h = histories.get(houseId) ?? (await loadHistory(houseId));
-  addSnapshot(h, now, snap.items, config.historyDays);
-  histories.set(houseId, h);
-  await saveHistory(h);
+  recordSnapshot(getDb(), houseId, Math.floor(now / 1000), snap.items, { hourlyDays: config.hourlyDays, dailyDays: config.dailyDays });
   return snap;
 }
 
@@ -204,15 +216,10 @@ export function schedulerStatus() {
 
 export function getPrices(houseId: number): PricesResponse {
   const snap = snapshots.get(houseId);
-  const h = histories.get(houseId) ?? { houseId, hourly: [], daily: [] };
   return {
     houseId,
     houseName: snap?.houseName ?? houseName(houseId),
     fetchedAt: snap?.fetchedAt ?? null,
-    items: snap ? withMarket(h, snap.items, Date.now()) : {},
+    items: snap ? withMarket(getDb(), houseId, snap.items, Math.floor(Date.now() / 1000)) : {},
   };
-}
-
-export function getHistory(houseId: number) {
-  return histories.get(houseId) ?? null;
 }

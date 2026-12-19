@@ -131,10 +131,10 @@ export function migrateJsonHistory(db: DatabaseSync, house: number, file: string
     let daily = 0;
     for (const p of legacy.hourly ?? []) {
       const t = Math.floor(p.t / 1000);
-      for (const [id, [min, p10, qty]] of Object.entries(p.items)) hourly += insertHourly.run(house, Number(id), t, min, p10, qty).changes;
+      for (const [id, [min, p10, qty]] of Object.entries(p.items)) hourly += Number(insertHourly.run(house, Number(id), t, min, p10, qty).changes);
     }
     for (const d of legacy.daily ?? []) {
-      for (const [id, [min, p10, qty]] of Object.entries(d.items)) daily += insertDaily.run(house, Number(id), d.day, min, p10, qty).changes;
+      for (const [id, [min, p10, qty]] of Object.entries(d.items)) daily += Number(insertDaily.run(house, Number(id), d.day, min, p10, qty).changes);
     }
     return { hourly, daily };
   });
