@@ -1,3 +1,5 @@
+import type { PriceBasis } from "./profit.ts";
+
 /** All money values are copper (1g = 100s = 10,000c). */
 export type Copper = number;
 
@@ -164,6 +166,120 @@ export interface Profile {
   days: number;
   needDays: number;
   buckets: ProfileBucket[];
+}
+
+/** Best time to act: a UTC weekday (0 = Sunday) and the UTC start hour of a 3-hour window, each with its own readiness. */
+export interface TimeWindow {
+  weekday: number | null;
+  hour: number | null;
+  weekdayReady: boolean;
+  hourReady: boolean;
+}
+
+/** One bucket of a recipe's history: materials cost, product value after the cut, and profit (null when a price is missing). */
+export interface SeriesPoint {
+  /** milliseconds */
+  t: number;
+  cost: Copper | null;
+  product: Copper | null;
+  profit: Copper | null;
+}
+
+export interface RecipeTiming {
+  spellId: number;
+  costNow: Copper | null;
+  costTypical: Copper | null;
+  productNow: Copper | null;
+  productTypical: Copper | null;
+  profitNow: Copper | null;
+  profitTypical: Copper | null;
+  buy: TimeWindow;
+  sell: TimeWindow;
+  series: SeriesPoint[];
+}
+
+/** Body of the analysis POSTs: the browser's pricing settings, so "now" and "typical" use the same inputs. */
+export interface AnalysisRequest {
+  basis: PriceBasis;
+  /** AH cut in percent */
+  cut: number;
+  /** Per-unit vendor prices by item id */
+  vendor: Record<number, Copper>;
+  /** Spell ids of the character's known recipes, when a character is loaded */
+  knownRecipes?: number[];
+}
+
+export interface ItemAnalysis {
+  itemId: number;
+  now: Copper | null;
+  typical: Copper | null;
+  verdict: Verdict | null;
+  rank: number | null;
+  weekday: Profile;
+  hour: Profile;
+  /** Units gone per day over the last 7 days (upper bound) */
+  turnover: number | null;
+  /** Daily points behind "typical" (max 30) */
+  days: number;
+}
+
+export interface MarketRecipeRow {
+  spellId: number;
+  name: string;
+  professionId: number;
+  productId: number | null;
+  profitNow: Copper;
+  profitTypical: Copper;
+  diff: Copper;
+  /** diff as % of |typical|; null when typical is 0 */
+  pct: number | null;
+  known: boolean;
+}
+
+export interface MarketItemRow {
+  itemId: number;
+  now: Copper;
+  typical: Copper;
+  /** now vs typical in percent */
+  pct: number;
+  /** Up to 5 recipes using (Buy now) or making (Sell now) the item, known first */
+  recipes: number[];
+  known: boolean;
+}
+
+export interface TimingRow {
+  spellId: number;
+  name: string;
+  professionId: number;
+  buy: TimeWindow;
+  sell: TimeWindow;
+  profitNow: Copper | null;
+  profitTypical: Copper | null;
+  known: boolean;
+}
+
+export interface RecipeSummary {
+  profitNow: Copper | null;
+  profitTypical: Copper | null;
+  matsCheap: boolean;
+  productHigh: boolean;
+}
+
+export interface MarketResponse {
+  houseId: number;
+  /** Milliseconds of the snapshot the analysis is based on */
+  t: number | null;
+  craftNow: MarketRecipeRow[];
+  buyNow: MarketItemRow[];
+  sellNow: MarketItemRow[];
+  timing: TimingRow[];
+  byRecipe: Record<string, RecipeSummary>;
+}
+
+export interface ItemHistoryResponse {
+  itemId: number;
+  range: HistoryRange;
+  points: HistoryPoint[];
 }
 
 export interface HistoryResponse {
