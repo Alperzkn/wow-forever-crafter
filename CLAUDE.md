@@ -61,6 +61,8 @@ shared/                      types.ts, profit.ts (profit math, shared by UI and 
                              timing, opportunities), windows.ts (UTC weekday/hour -> local "Tue · 03:00–06:00")
 src/components/item-tooltip.tsx  Wowhead-style hover tooltip (client data + AH stats + recipe links); ItemName wraps it
 src/components/item-icon.tsx     item icon <img> from Blizzard's CDN; hides itself on 404. Used by ItemName and the tooltip
+src/components/chart-tooltip.tsx themed Recharts tooltip (ChartTooltipBox) + BAR_CURSOR/LINE_CURSOR; Recharts' defaults are unreadable on dark
+docs/blog/                   blog post draft about the project (for Alper's blog)
 src/pages/                   crafting (+ "vs typical" column, timing block), prices, item (history chart, verdict,
                              profiles, recipes), market (craft/buy/sell now + timing table), shopping, character, settings
 src/lib/api.ts               fetch wrappers + react-query hooks (useVendorPrices, useKnownRecipes, ...)

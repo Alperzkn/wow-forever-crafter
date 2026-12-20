@@ -9,6 +9,7 @@ import {
   Line,
   ResponsiveContainer,
   Tooltip as ChartTooltip,
+  type TooltipContentProps,
   XAxis,
   YAxis,
 } from "recharts";
@@ -16,6 +17,7 @@ import { formatMoney } from "@shared/money.ts";
 import { computeRecipeProfit } from "@shared/profit.ts";
 import { HISTORY_RANGES, type HistoryPoint, type HistoryRange, type ItemAnalysis, type Profile, type Recipe } from "@shared/types.ts";
 import { localHourLabel, localHourOrder, localWeekdayLabels } from "@shared/windows.ts";
+import { BAR_CURSOR, ChartTooltipBox, LINE_CURSOR } from "@/components/chart-tooltip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -30,7 +32,32 @@ import { useSettings } from "@/store/settings";
 
 const QUALITY = ["text-q0", "text-q1", "text-q2", "text-q3", "text-q4", "text-q5"];
 const RANGE_LABEL: Record<HistoryRange, string> = { "24h": "24h", "7d": "7d", "30d": "30d", "1y": "1y" };
-const TOOLTIP_STYLE = { background: "var(--popover)", border: "1px solid var(--border)", borderRadius: 8, fontSize: 12 };
+
+type HistoryTooltipProps = TooltipContentProps;
+
+function PriceTooltip({ active, payload }: HistoryTooltipProps) {
+  const p = payload?.[0]?.payload as (HistoryPoint & { label: string; full: string }) | undefined;
+  if (!active || !p) return null;
+  const price = (v: number | null) => (v == null ? "—" : formatMoney(v));
+  return (
+    <ChartTooltipBox
+      title={p.full}
+      rows={[
+        { name: "10th percentile", value: price(p.p10), color: "var(--color-gold)" },
+        { name: "Lowest", value: price(p.min), color: "var(--muted-foreground)" },
+        { name: "Quantity", value: p.quantity.toLocaleString("en-US"), muted: true },
+        ...(p.listings != null ? [{ name: "Listings", value: p.listings.toLocaleString("en-US"), muted: true }] : []),
+      ]}
+    />
+  );
+}
+
+function ProfileTooltip({ active, payload }: HistoryTooltipProps) {
+  const b = payload?.[0]?.payload as { label: string; pct: number | null; samples: number } | undefined;
+  if (!active || !b) return null;
+  const pct = b.pct == null ? "No data" : `${b.pct > 0 ? "+" : ""}${Math.round(b.pct)}% vs 30-day average`;
+  return <ChartTooltipBox title={b.label} rows={[{ name: "Price", value: pct, color: (b.pct ?? 0) > 0 ? "var(--color-amber-500)" : "var(--color-emerald-500)" }]} footer={`${b.samples} ${b.samples === 1 ? "sample" : "samples"}`} />;
+}
 
 function VerdictBadge({ analysis, listed }: { analysis: ItemAnalysis | undefined; listed: boolean }) {
   if (!listed) return <span className="text-muted-foreground">Not listed</span>;
@@ -53,6 +80,7 @@ function PriceChart({ points, hourly }: { points: HistoryPoint[]; hourly: boolea
   const data = points.map((p) => ({
     ...p,
     label: new Date(p.t).toLocaleString(undefined, hourly ? { day: "2-digit", hour: "2-digit", minute: "2-digit" } : { month: "short", day: "numeric" }),
+    full: new Date(p.t).toLocaleString(undefined, hourly ? { dateStyle: "medium", timeStyle: "short" } : { dateStyle: "medium" }),
   }));
   return (
     <div className="h-72 w-full">
@@ -62,10 +90,7 @@ function PriceChart({ points, hourly }: { points: HistoryPoint[]; hourly: boolea
           <XAxis dataKey="label" tick={{ fontSize: 11, fill: "var(--muted-foreground)" }} minTickGap={28} />
           <YAxis yAxisId="price" tickFormatter={(v: number) => formatMoney(v)} tick={{ fontSize: 11, fill: "var(--muted-foreground)" }} width={84} />
           <YAxis yAxisId="qty" orientation="right" tick={{ fontSize: 11, fill: "var(--muted-foreground)" }} width={48} />
-          <ChartTooltip
-            contentStyle={TOOLTIP_STYLE}
-            formatter={(v, name) => [name === "Quantity" ? Number(v).toLocaleString("en-US") : formatMoney(Number(v)), name]}
-          />
+          <ChartTooltip content={PriceTooltip} cursor={LINE_CURSOR} />
           <Bar yAxisId="qty" dataKey="quantity" name="Quantity" fill="var(--muted-foreground)" fillOpacity={0.25} isAnimationActive={false} />
           <Line yAxisId="price" type="monotone" dataKey="p10" name="10th percentile" stroke="var(--color-gold)" strokeWidth={2} dot={false} connectNulls={false} />
           <Line yAxisId="price" type="monotone" dataKey="min" name="Lowest" stroke="var(--muted-foreground)" strokeWidth={1.5} dot={false} strokeDasharray="4 3" connectNulls={false} />
@@ -97,13 +122,7 @@ function ProfilePanel({ title, profile, labels, order, hint }: { title: string; 
                 <BarChart data={buckets.map((b) => ({ ...b, label: labels[b.index] }))} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
                   <XAxis dataKey="label" tick={{ fontSize: 10, fill: "var(--muted-foreground)" }} interval={labels.length > 7 ? 2 : 0} />
                   <YAxis tickFormatter={(v: number) => `${v > 0 ? "+" : ""}${Math.round(v)}%`} tick={{ fontSize: 10, fill: "var(--muted-foreground)" }} width={44} />
-                  <ChartTooltip
-                    contentStyle={TOOLTIP_STYLE}
-                    formatter={(v, _name, entry) => {
-                      const b = entry.payload as { samples: number };
-                      return [`${Number(v) > 0 ? "+" : ""}${Math.round(Number(v))}% vs average · ${b.samples} samples`, "Price"];
-                    }}
-                  />
+                  <ChartTooltip content={ProfileTooltip} cursor={BAR_CURSOR} />
                   <Bar dataKey="pct" name="Price" isAnimationActive={false}>
                     {buckets.map((b) => (
                       <Cell key={b.index} fill={(b.pct ?? 0) > 0 ? "var(--color-amber-500)" : "var(--color-emerald-500)"} />

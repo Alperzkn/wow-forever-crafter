@@ -2,6 +2,26 @@
 
 Tracks **WoW: Forever** auction house prices and shows which crafts are profitable, so you can decide in game whether to craft.
 
+## What it is
+
+World of Warcraft: Forever (Blizzard's realmless "Classic+", launched November 2026) has one auction house per ruleset
+and faction, and Blizzard publishes every auction in it through the Battle.net API about once an hour. Forever Crafter
+is a small local web app that pulls those auctions, keeps a price history per item, and combines it with the game's own
+recipe tables to answer three questions:
+
+1. **What is worth crafting right now?** Reagent cost from the cheapest source (auction house or vendor) against what the
+   product sells for after the auction house cut, for all 2,500 recipes in the client.
+2. **Is this price normal?** Every item gets a 30-day "typical" price and a cheap / normal / expensive verdict, so a
+   profitable-looking craft that only exists because one seller underpriced a stack is easy to spot.
+3. **When should I buy and sell?** Weekday and hour-of-day patterns per item, and per recipe the best window to buy
+   materials and to list the product, in your local time.
+
+It only reads public data. Nothing is automated in game: you look at the app, then decide what to craft at the
+profession window. An optional addon feeds the same prices into CraftProfit so the profession window shows the
+same numbers.
+
+### Pages
+
 - **Crafting**: every recipe's reagent cost (AH or vendor, whichever is cheaper) against what the product sells for after the AH cut. Sort by profit or margin, filter by profession or your known recipes, and expand a row for the breakdown.
 - **Prices**: current lowest / 10th-percentile / median / market value per item and the 24 h trend. Click any item name
   anywhere in the app to open its **Item page**: a 24h / 7d / 30d / 1y chart, the typical price and a cheap / normal /
@@ -53,6 +73,35 @@ Prices are snapshotted every `REFRESH_MINUTES` (default 60) while the server run
 | `npm run typecheck` | TypeScript check for UI and server |
 
 ## How it works
+
+### End to end
+
+```
+Battle.net API ──► server/lib/store.ts ──► aggregate.ts ──► data/prices.sqlite ──► analysis.ts ──► Hono API ──► React UI
+ (auctions, hourly)   fetch one house       per-item stats     hourly + daily rows    typical, verdict,   /api/*         Crafting, Prices,
+                                            min / p10 / median                        profiles, timing                  Market, Item pages
+wago.tools (DB2 CSV) ──► recipes-import.ts ──► data/recipes.json, items.json, item-details.json ──┘        └──► addon-export.ts ──► WoW AddOns/ForeverCrafter/Data.lua
+```
+
+1. **Snapshot.** Every `REFRESH_MINUTES` the server downloads the auctions of each tracked house (50–70k auctions, about
+   9 MB of JSON for a busy house) and reduces them to one row per item: lowest price, quantity-weighted 10th
+   percentile, median, total quantity and number of listings. The 10th percentile is the default "price" everywhere,
+   because the single lowest listing is often a mistake or a one-off.
+2. **History.** Those rows go into SQLite: an `hourly` table kept for 30 days and a `daily` roll-up kept for 400 days.
+   From them come the market value (recency-weighted 14-day average), the 24-hour trend, and the Item page charts.
+3. **Recipes.** `npm run recipes` downloads the Forever client's database tables from wago.tools (professions, spells,
+   reagents, created items, item names and icons) and writes them to JSON. The client's item table is incomplete, so
+   missing names are filled from the newest Classic Era build.
+4. **Profit.** The browser does the profit math (`shared/profit.ts`): for each recipe, Σ reagents × min(AH price,
+   vendor price) against product price × count × (1 − AH cut). A reagent with no price makes the profit unknown ("+?")
+   rather than a guess. Your price basis, AH cut and vendor list live in the browser and are sent with each analysis
+   request, so "now" and "typical" always use the same rules.
+5. **Analysis.** The server computes per item the 30-day typical price, percentile rank, verdict, weekday and hour
+   profiles and turnover, and per recipe the profit series over 30 days and the best buy / sell windows. All statistics
+   are pure functions in `shared/analysis.ts`, and the SQL results are cached per snapshot so a page load costs one
+   request.
+6. **In game.** After each snapshot the server writes a Lua data file into the WoW AddOns folder; the bundled addon
+   registers it with CraftProfit as a price source.
 
 ### Prices: Battle.net Game Data API
 
